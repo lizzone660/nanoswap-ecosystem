@@ -32,7 +32,7 @@ jobs:
           cache-dependency-path: packages/contracts/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec hardhat compile
-      - name: Enforce EIP-170 deployed bytecode limit
+      - name: Enforce EIP-170 deployed bytecode limit and report sizes
         run: |
           node <<'NODE'
           const fs = require('fs');
@@ -40,6 +40,7 @@ jobs:
           const root = path.join(process.cwd(), 'artifacts', 'contracts');
           const limit = 24576;
           const failures = [];
+          const sizes = [];
           function walk(dir) {
             if (!fs.existsSync(dir)) return;
             for (const e of fs.readdirSync(dir, {withFileTypes:true})) {
@@ -49,14 +50,17 @@ jobs:
                 const a=JSON.parse(fs.readFileSync(full,'utf8'));
                 if(typeof a.deployedBytecode==='string' && a.deployedBytecode.startsWith('0x')) {
                   const n=(a.deployedBytecode.length-2)/2;
-                  if(n>0 && n>=limit) failures.push((a.contractName||e.name)+': '+n+' bytes');
+                  if(n>0) sizes.push({name:a.contractName||e.name,bytes:n});
+                  if(n>=limit) failures.push((a.contractName||e.name)+': '+n+' bytes');
                 }
               }
             }
           }
           walk(root);
+          sizes.sort((a,b)=>b.bytes-a.bytes);
+          for(const s of sizes) console.log('BYTECODE_SIZE '+s.name+' '+s.bytes+' bytes');
           if(failures.length){console.error('EIP-170 violations:\n'+failures.join('\n'));process.exit(1);}
-          console.log('EIP-170 check passed (< '+limit+' bytes for every deployed contract).');
+          console.log('EIP-170 check passed: '+sizes.length+' deployable artifacts are below '+limit+' bytes.');
           NODE
       - run: pnpm exec hardhat run scripts/computeInitHash.js
       - run: pnpm exec hardhat compile
