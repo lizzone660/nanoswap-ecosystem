@@ -2,7 +2,7 @@
 pragma solidity ^0.8.20;
 library NanoDexLibrary {
     // Updated by scripts/computeInitHash.js from the exact compiled NanoDexPair creation bytecode.
-    bytes32 internal constant INIT_CODE_HASH = bytes32(0);
+    bytes32 internal constant INIT_CODE_HASH = 0xcdd1632f2b55fc97078d0721ebf3202ad050a8b063f694b475c38f3d266f65ff;
     function sortTokens(address a,address b) internal pure returns(address x,address y) {
         require(a!=b && a!=address(0) && b!=address(0),"TOKENS"); return a<b?(a,b):(b,a);
     }
