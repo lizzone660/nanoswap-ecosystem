@@ -20,10 +20,10 @@ interface INanoTaxPair {
 contract NanoToken is ERC20, Ownable, ReentrancyGuard {
     using SafeERC20 for IERC20;
 
-    uint256 public constant INITIAL_SUPPLY = 1_000_000_000 ether;
-    uint256 public constant DEVELOPER_ALLOCATION = 100_000_000 ether;
-    uint256 public constant MIGRATION_ALLOCATION = 900_000_000 ether;
-    uint256 public constant BURN_FLOOR = 500_000_000 ether;
+    uint256 public constant INITIAL_SUPPLY = 100_000_000_000 ether;
+    uint256 public constant DEVELOPER_ALLOCATION = 2_000_000_000 ether;
+    uint256 public constant MIGRATION_ALLOCATION = 98_000_000_000 ether;
+    uint256 public constant BURN_FLOOR = 5_000_000_000 ether;
     uint256 public constant MAX_TX = INITIAL_SUPPLY / 100;
     uint256 public constant MAX_WALLET = INITIAL_SUPPLY * 2 / 100;
     uint256 public constant LIMIT_DURATION = 24 hours;
@@ -39,6 +39,10 @@ contract NanoToken is ERC20, Ownable, ReentrancyGuard {
     uint256 public tradingLaunchedAt;
     bool public postMigrationEnabled;
     bool public burnPhaseActive;
+    bool public burnCompleted;
+    uint256 public txCount;
+    uint256 public constant BURN_INTERVAL = 150;
+    uint256 public constant BURN_PER_INTERVAL = 50_000 ether;
 
     mapping(address => bool) public taxExempt;
     mapping(address => bool) public protocolContracts;
@@ -52,6 +56,7 @@ contract NanoToken is ERC20, Ownable, ReentrancyGuard {
     event ExternalDexPairSet(address indexed pair, bool enabled);
     event AutoLiquidityExecutorSet(address indexed executor);
     event SwapbackProcessed(address indexed pair, uint256 tokenAmount, uint256 lpBurned);
+    event VaultBurned(uint256 indexed txCount, uint256 amount, uint256 totalSupply);
 
     // The legacy second argument is retained for deployment-script compatibility; supply is fixed.
     constructor(address sink, uint256) ERC20("NanoSwap", "NANO") Ownable(msg.sender) {
@@ -136,7 +141,7 @@ contract NanoToken is ERC20, Ownable, ReentrancyGuard {
     function setBurnPhaseActive(bool active) external {
         require(msg.sender == migrationController && migrationController != address(0), "CONTROLLER_ONLY");
         require(!active || postMigrationEnabled, "NOT_MIGRATED");
-        burnPhaseActive = active && totalSupply() > BURN_FLOOR;
+        burnPhaseActive = active && !burnCompleted && totalSupply() > BURN_FLOOR;
         emit BurnPhaseChanged(burnPhaseActive, totalSupply());
     }
 
@@ -187,25 +192,35 @@ contract NanoToken is ERC20, Ownable, ReentrancyGuard {
                 uint256 protocolTax = Math.mulDiv(value, 100, BPS);
                 uint256 developerPart = Math.mulDiv(baseTax, 60, 100);
                 uint256 liquidityPart = baseTax - developerPart;
-                uint256 burnAmount;
-                if (burnPhaseActive) {
-                    uint256 remainingAboveFloor = totalSupply() > BURN_FLOOR ? totalSupply() - BURN_FLOOR : 0;
-                    uint256 rawBurn = value / 100;
-                    burnAmount = remainingAboveFloor < rawBurn ? remainingAboveFloor : rawBurn;
-                }
-                uint256 deductions = baseTax + protocolTax + burnAmount;
+                uint256 deductions = baseTax + protocolTax;
                 require(deductions <= value, "TAX_EXCEEDS_TRANSFER");
                 if (developerPart > 0) super._update(from, developerWallet, developerPart);
                 if (liquidityPart > 0) super._update(from, address(this), liquidityPart);
                 if (protocolTax > 0) super._update(from, treasury, protocolTax);
-                if (burnAmount > 0) super._update(from, address(0), burnAmount);
                 value -= deductions;
-                if (burnPhaseActive && totalSupply() == BURN_FLOOR) {
-                    burnPhaseActive = false;
-                    emit BurnPhaseChanged(false, BURN_FLOOR);
-                }
             }
         }
         super._update(from, to, value);
+
+        if (externalTrade && from != address(0) && to != address(0) && !exempt &&
+            postMigrationEnabled && !burnCompleted) {
+            ++txCount;
+            if (txCount % BURN_INTERVAL == 0 && totalSupply() > BURN_FLOOR) {
+                uint256 remaining = totalSupply() - BURN_FLOOR;
+                uint256 burnAmount = remaining < BURN_PER_INTERVAL ? remaining : BURN_PER_INTERVAL;
+                require(migrationController != address(0) && balanceOf(migrationController) >= burnAmount, "VAULT_BURN_INVENTORY");
+                _burn(migrationController, burnAmount);
+                emit VaultBurned(txCount, burnAmount, totalSupply());
+                if (totalSupply() == BURN_FLOOR) {
+                    burnCompleted = true;
+                    burnPhaseActive = false;
+                    emit BurnPhaseChanged(false, BURN_FLOOR);
+                    if (migrationController.code.length > 0) {
+                        (bool notified,) = migrationController.call(abi.encodeWithSignature("onBurnCompleted()"));
+                        require(notified, "REWARD_VAULT_NOTIFY");
+                    }
+                }
+            }
+        }
     }
 }

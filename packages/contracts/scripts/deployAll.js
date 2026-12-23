@@ -11,7 +11,7 @@ async function main(){
  const nonce=await deployer.getNonce(),treasuryPred=ethers.getCreateAddress({from:deployer.address,nonce}),nanoPred=ethers.getCreateAddress({from:deployer.address,nonce:nonce+1});
  const treasury=await deploy("NanoTreasurySplitter",admin,nanoPred,usdt);
  if((await treasury.getAddress()).toLowerCase()!==treasuryPred.toLowerCase())throw new Error("Treasury address prediction mismatch");
- const nano=await deploy("NanoToken",treasuryPred,ethers.parseEther(env.NANO_TOTAL_SUPPLY||"1000000000"));
+ const nano=await deploy("NanoToken",treasuryPred,ethers.parseEther(env.NANO_TOTAL_SUPPLY||"100000000000"));
  if((await nano.getAddress()).toLowerCase()!==nanoPred.toLowerCase())throw new Error("NANO address prediction mismatch");
  const factory=await deploy("NanoDexFactory",await treasury.getAddress());
  const nanoRouter=await deploy("NanoDexRouter",await factory.getAddress(),wbnb);
@@ -46,6 +46,7 @@ async function main(){
  const arena=await deploy("NanoArenaStaking",treasury.target,feed,nano.target);
  const rebateHub=await deploy("NanoRebateAndAsiaHub",nano.target,wbnb,treasury.target,nanoRouter.target,feed);
  const mmVault=await deploy("NanoMMVault",treasury.target,nano.target,wbnb,nanoRouter.target,pancake,biswap);
+ await (await migration.setRewardsHub(rebateHub.target)).wait();
  await (await treasury.setMMVault(mmVault.target)).wait();
  await (await nano.setTaxExemptBatch([rebateHub.target,mmVault.target],true)).wait();
  await (await factory.setPairFeeExempt(pairs.nanoWbnb,mmVault.target,true)).wait();
@@ -53,6 +54,6 @@ async function main(){
  const cex=(env.NANO_CEX_HOT_WALLETS||"").split(",").map(x=>x.trim()).filter(Boolean).map(x=>ethers.getAddress(x));if(cex.length)await (await nano.setTaxExemptBatch(cex,true)).wait();
  const out={chainId:(await ethers.provider.getNetwork()).chainId.toString(),deployer:deployer.address,treasury:treasury.target,nano:nano.target,factory:factory.target,nanoRouter:nanoRouter.target,launchpad:launchpad.target,migrationController:migration.target,tokenLiquidityExecutor:liquidityExecutor.target,aggregator:aggregator.target,ecosystem:{botRouter:botRouter.target,creatorSuite:creatorSuite.target,lens:lens.target,smartOrders:smartOrders.target,arenaStaking:arena.target,rebateAndAsiaHub:rebateHub.target,mmVault:mmVault.target},adapters:{nano:nanoAdapter.target,pancakeswap:pancakeAdapter.target,biswap:biswapAdapter.target},pairs,external:{wbnb,usdt,usdc,priceFeed:feed,adminProfitWallet:admin}};
  const target=path.resolve(__dirname,"../../frontend/src/config/deployedAddresses.json");fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,JSON.stringify(out,null,2)+"\n");console.log("Deployed addresses written to",target);
- if(env.BSCSCAN_API_KEY){const verify=[[treasury.target,[admin,nanoPred,usdt]],[nano.target,[treasuryPred,ethers.parseEther(env.NANO_TOTAL_SUPPLY||"1000000000")]],[factory.target,[treasury.target]],[nanoRouter.target,[factory.target,wbnb]],[launchpad.target,[treasury.target,feed,[nanoAdapter.target,pancakeAdapter.target,biswapAdapter.target]]],[migration.target,[nano.target,admin,nanoRouter.target,wbnb,feed,[nanoAdapter.target,pancakeAdapter.target,biswapAdapter.target]]]];for(const [address,args] of verify){try{await hre.run("verify:verify",{address,constructorArguments:args});}catch(e){console.warn("Verification pending/failed",address,e.message);}}}
+ if(env.BSCSCAN_API_KEY){const verify=[[treasury.target,[admin,nanoPred,usdt]],[nano.target,[treasuryPred,ethers.parseEther(env.NANO_TOTAL_SUPPLY||"100000000000")]],[factory.target,[treasury.target]],[nanoRouter.target,[factory.target,wbnb]],[launchpad.target,[treasury.target,feed,[nanoAdapter.target,pancakeAdapter.target,biswapAdapter.target]]],[migration.target,[nano.target,admin,nanoRouter.target,wbnb,feed,[nanoAdapter.target,pancakeAdapter.target,biswapAdapter.target]]]];for(const [address,args] of verify){try{await hre.run("verify:verify",{address,constructorArguments:args});}catch(e){console.warn("Verification pending/failed",address,e.message);}}}
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

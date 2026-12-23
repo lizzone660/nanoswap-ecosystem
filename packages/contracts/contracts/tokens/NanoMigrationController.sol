@@ -14,6 +14,7 @@ interface INanoMigrationFeed {
 interface INanoMigrationToken is IERC20 {
     function enablePostMigration() external;
     function setBurnPhaseActive(bool active) external;
+    function burnCompleted() external view returns (bool);
 }
 interface INanoWrappedNative is IERC20 {
     function withdraw(uint256 amount) external;
@@ -38,7 +39,7 @@ contract NanoMigrationController is Ownable, ReentrancyGuard {
     uint256 public constant BPS = 10_000;
     uint256 public constant TARGET_USD = 51_000 ether;
     uint256 public constant VENUE_BNB_USD = 17_000 ether;
-    uint256 public constant VENUE_NANO_USD = 32_300 ether;
+    uint256 public constant VENUE_NANO_USD = 17_000 ether;
     uint256 public constant FEE_BPS = 100;
     uint256 public constant FEE_PAYOUT_USD = 10 ether;
     uint256 public constant TWAP_WINDOW = 1 hours;
@@ -56,11 +57,12 @@ contract NanoMigrationController is Ownable, ReentrancyGuard {
     address[3] public adapters;
 
     uint256 public virtualBnbReserve = 1 ether;
-    uint256 public virtualNanoReserve = 900_000_000 ether;
+    uint256 public virtualNanoReserve = 98_000_000_000 ether;
     uint256 public reserveWei;
     uint256 public pendingCurveFees;
     uint256 public marketReserve;
     bool public graduated;
+    address public rewardsHub;
     uint256 public referencePrice;
     uint256 public lastStabilizationAt;
 
@@ -76,6 +78,8 @@ contract NanoMigrationController is Ownable, ReentrancyGuard {
     event Graduated(uint256 bnbPerVenue, uint256 nanoPerVenue, uint256 nanoPriceUsdE18);
     event TwapObserved(uint256 spotPrice, uint256 twapPrice, uint256 elapsed, uint256 samples);
     event Stabilized(uint256 nanoSold, uint256 bnbReceived, uint256 twapPrice, uint256 marketReserve);
+    event RewardsHubSet(address indexed hub);
+    event RewardsVaultFunded(address indexed hub, uint256 amount);
 
     constructor(address token, address developer, address router, address wrappedNative, address feed, address[3] memory venueAdapters) Ownable(msg.sender) {
         require(token != address(0) && developer != address(0) && router != address(0) && wrappedNative != address(0) && feed != address(0), "ARGS");
@@ -86,6 +90,27 @@ contract NanoMigrationController is Ownable, ReentrancyGuard {
         priceFeed = feed;
         for (uint256 i; i < 3; ++i) require(venueAdapters[i] != address(0), "ADAPTER");
         adapters = venueAdapters;
+    }
+
+    function setRewardsHub(address hub) external onlyOwner {
+        require(hub != address(0) && hub.code.length > 0, "REWARDS_HUB");
+        rewardsHub = hub;
+        emit RewardsHubSet(hub);
+        if (INanoMigrationToken(nano).burnCompleted()) _fundRewardsHub();
+    }
+
+    function onBurnCompleted() external {
+        require(msg.sender == nano && INanoMigrationToken(nano).burnCompleted(), "TOKEN_ONLY");
+        _fundRewardsHub();
+    }
+
+    function _fundRewardsHub() private {
+        if (rewardsHub == address(0)) return;
+        uint256 amount = IERC20(nano).balanceOf(address(this));
+        if (amount == 0) return;
+        IERC20(nano).safeTransfer(rewardsHub, amount);
+        marketReserve = IERC20(nano).balanceOf(address(this));
+        emit RewardsVaultFunded(rewardsHub, amount);
     }
 
     function targetBnbWei() public view returns (uint256) {

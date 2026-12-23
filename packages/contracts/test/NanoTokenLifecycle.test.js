@@ -16,11 +16,11 @@ describe("NanoTokenLifecycle — Milestone 2.5", function () {
     [owner, buyer, seller, treasury, cex, externalPair] = await ethers.getSigners();
   });
 
-  it("mints exactly 1B NANO with 100M developer allocation and 900M migration reserve", async () => {
+  it("mints exactly 100B NANO with 2B developer allocation and 98B migration reserve", async () => {
     const token = await deploy("NanoToken", treasury.address, E("1000"));
-    expect(await token.totalSupply()).eq(E("1000000000"));
-    expect(await token.balanceOf(owner.address)).eq(E("100000000"));
-    expect(await token.balanceOf(await token.getAddress())).eq(E("900000000"));
+    expect(await token.totalSupply()).eq(E("100000000000"));
+    expect(await token.balanceOf(owner.address)).eq(E("2000000000"));
+    expect(await token.balanceOf(await token.getAddress())).eq(E("98000000000"));
     await token.setMigrationController(buyer.address);
     expect(await token.balanceOf(buyer.address)).eq(E("900000000"));
     expect(await token.balanceOf(await token.getAddress())).eq(0n);
@@ -28,15 +28,19 @@ describe("NanoTokenLifecycle — Milestone 2.5", function () {
 
   it("enforces 1% MaxTx and 2% MaxWallet, then auto-lifts exactly after 24 hours", async () => {
     const token = await deploy("NanoToken", treasury.address, E("1"));
-    await token.transfer(buyer.address, E("50000000"));
-    await token.transfer(seller.address, E("15000000"));
+    await token.setMigrationController(seller.address);
+    await token.connect(seller).transfer(buyer.address, E("3000000000"));
+    const holder = (await ethers.getSigners())[6];
     await token.setTradingLaunched();
-    await expect(token.connect(buyer).transfer(seller.address, E("11000000"))).revertedWith("MAX_TX");
-    await expect(token.connect(buyer).transfer(seller.address, E("10000000"))).revertedWith("MAX_WALLET");
+    await expect(token.connect(buyer).transfer(holder.address, E("1000000001"))).revertedWith("MAX_TX");
+    await token.connect(buyer).transfer(holder.address, E("1000000000"));
+    await token.connect(buyer).transfer(holder.address, E("1000000000"));
+    await token.connect(buyer).transfer(holder.address, E("100000000"));
+    await expect(token.connect(buyer).transfer(holder.address, E("1"))).revertedWith("MAX_WALLET");
     await ethers.provider.send("evm_increaseTime", [24 * 60 * 60 + 1]);
     await ethers.provider.send("evm_mine", []);
-    await token.connect(buyer).transfer(seller.address, E("10000000"));
-    expect(await token.balanceOf(seller.address)).eq(E("25000000"));
+    await token.connect(buyer).transfer(holder.address, E("1"));
+    expect(await token.balanceOf(holder.address)).eq(E("2100000001"));
   });
 
   it("keeps NanoSwap and CEX transfers untaxed and applies the locked external DEX 0.5%/0.4% plus 1% protocol tax", async () => {
@@ -50,7 +54,7 @@ describe("NanoTokenLifecycle — Milestone 2.5", function () {
     await token.connect(seller).enablePostMigration();
     await token.connect(buyer).transfer(externalPair.address, E("100"));
     expect(await token.balanceOf(externalPair.address)).eq(E("98.6"));
-    expect(await token.balanceOf(owner.address)).eq(E("99999000.24"));
+    expect(await token.balanceOf(owner.address)).eq(E("1999999000.24"));
     expect(await token.balanceOf(treasury.address)).eq(E("1"));
     await token.connect(externalPair).transfer(buyer.address, E("10"));
     expect(await token.balanceOf(buyer.address)).eq(E("899.85"));
@@ -78,27 +82,21 @@ describe("NanoTokenLifecycle — Milestone 2.5", function () {
     expect(await pair.balanceOf(DEAD)).gt(lpBefore);
   });
 
-  it("caps the burn at the exact 500M floor and permanently disables the burn phase", async () => {
+  it("burns exactly 50,000 NANO from the vault after every 150 external DEX transfers", async () => {
     const token = await deploy("NanoToken", treasury.address, E("1"));
     await token.setMigrationController(owner.address);
     await token.enablePostMigration();
     await token.setExternalDexPair(externalPair.address, true);
-    await token.transfer(buyer.address, E("900000000"));
-    await token.setBurnPhaseActive(true);
-    // Repeated round trips create enough taxable DEX volume to reach the floor without overshooting it.
-    await token.setTaxExempt(await token.getAddress(), true);
-    for (let i = 0; i < 120 && (await token.totalSupply()) > E("500000000"); i++) {
-      const a = await token.balanceOf(buyer.address);
-      if (a > 0n) await token.connect(buyer).transfer(externalPair.address, a);
-      const b = await token.balanceOf(externalPair.address);
-      if (b > 0n) await token.connect(externalPair).transfer(buyer.address, b);
-      const devBalance = await token.balanceOf(owner.address);
-      if (devBalance > 0n) await token.transfer(buyer.address, devBalance);
-      const treasuryBalance = await token.balanceOf(treasury.address);
-      if (treasuryBalance > 0n) await token.connect(treasury).transfer(buyer.address, treasuryBalance);
+    await token.transfer(buyer.address, E("10000000000"));
+    await token.setExternalDexPair(externalPair.address, true);
+    for (let i = 0; i < 150; i++) {
+      await token.connect(buyer).transfer(externalPair.address, E("1"));
     }
-    expect(await token.totalSupply()).eq(E("500000000"));
-    expect(await token.burnPhaseActive()).eq(false);
+    expect(await token.txCount()).eq(150n);
+    expect(await token.totalSupply()).eq(E("99999950000"));
+    expect(await token.balanceOf(owner.address)).eq(E("87999950000"));
+    expect(await token.burnCompleted()).eq(false);
+    expect(await token.BURN_FLOOR()).eq(E("5000000000"));
   });
 
   it("exposes a single oracle-normalized migration snapshot and pays curve fees once they exceed $10", async () => {
@@ -119,7 +117,7 @@ describe("NanoTokenLifecycle — Milestone 2.5", function () {
     expect(await controller.targetBnbWei()).eq(E("0.51"));
   });
 
-  it("graduates from $51K into three equal $17K BNB / $32.3K NANO liquidity positions and burns every LP", async () => {
+  it("graduates from $51K into three equal $17K BNB / $17K NANO liquidity positions and burns every LP", async () => {
     const feed = await deploy("NanoMigrationMockPriceFeed", 8, 100000n * 100000000n);
     const token = await deploy("NanoToken", treasury.address, E("1"));
     const wbnb = await deploy("MockWBNB");
@@ -141,6 +139,8 @@ describe("NanoTokenLifecycle — Milestone 2.5", function () {
     expect(await controller.graduated()).eq(true);
     expect(await token.postMigrationEnabled()).eq(true);
     expect(await controller.marketReserve()).gt(0);
+    expect(await controller.VENUE_BNB_USD()).eq(E("17000"));
+    expect(await controller.VENUE_NANO_USD()).eq(E("17000"));
     for (const venue of venues) {
       const pairAddress = await venue.factory.getPair(await token.getAddress(), await wbnb.getAddress());
       expect(pairAddress).not.eq(ethers.ZeroAddress);
