@@ -42,7 +42,7 @@ contract NanoMigrationController is Ownable, ReentrancyGuard {
     uint256 public constant FEE_BPS = 100;
     uint256 public constant FEE_PAYOUT_USD = 10 ether;
     uint256 public constant TWAP_WINDOW = 1 hours;
-    uint256 public constant MAX_OBSERVATION_GAP = 5 minutes;
+    uint256 public constant MAX_OBSERVATION_GAP = 6 minutes;
     uint256 public constant STABILIZE_BPS = 1_500;
     uint256 public constant MAX_POOL_SELL_BPS = 100;
     uint256 public constant SLIPPAGE_BPS = 100;
