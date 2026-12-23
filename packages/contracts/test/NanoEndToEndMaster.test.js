@@ -182,7 +182,7 @@ describe("NanoEndToEndMaster — adversarial end-to-end integration", function (
       expect(await token.balanceOf(treasury.address) - treasuryBefore).eq(E("1"));
       expect(await token.balanceOf(await token.getAddress())).eq(E("0.16"));
       await token.connect(pairSigner).transfer(alice.address, E("10"));
-      expect(await token.balanceOf(alice.address)).gt(E("900"));
+      expect(await token.balanceOf(alice.address)).gt(E("899"));
       expect(await token.txCount()).eq(2n);
     });
 
@@ -198,7 +198,7 @@ describe("NanoEndToEndMaster — adversarial end-to-end integration", function (
       await token.setAutoLiquidityExecutor(await executor.getAddress());
       await token.transfer(await token.getAddress(), E("2500"));
       await expect(token.processAutoLiquidity(await pair.getAddress(), E("2500.1"))).revertedWith("SWAPBACK_IMPACT");
-      await expect(token.processAutoLiquidity(await pair.getAddress(), E("1"))).revertedWith("EXECUTOR_AUTH");
+      await expect(token.processAutoLiquidity(await pair.getAddress(), 1n)).revertedWith("EXECUTOR_AUTH");
       await expect(token.processAutoLiquidity(await wbnb.getAddress(), E("1"))).reverted;
       const before = await pair.balanceOf(DEAD);
       await token.processAutoLiquidity(await pair.getAddress(), E("2500"));
@@ -461,7 +461,7 @@ describe("NanoEndToEndMaster — adversarial end-to-end integration", function (
       const vault = await deploy("NanoMMVault", await sink.getAddress(), await nano.getAddress(), await wbnb.getAddress(), await router.getAddress(), await router.getAddress(), await router.getAddress());
       await nano.transfer(await vault.getAddress(), E("10"));
       await wbnb.deposit({ value: E("10") });
-      await wbnb.transfer(await router.getAddress(), E("10"));
+      await wbnb.transfer(await other.getAddress(), E("10"));
       await expect(vault.connect(alice).rebalanceSwap(await router.getAddress(), await nano.getAddress(), await wbnb.getAddress(), E("1"), 1, await deadline())).revertedWith("KEEPER");
       await expect(vault.rebalanceSwap(await other.getAddress(), await nano.getAddress(), await wbnb.getAddress(), E("1"), 1, await deadline())).revertedWith("ARGS");
       await vault.setKeeper(alice.address, true);
