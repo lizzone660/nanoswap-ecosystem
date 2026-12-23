@@ -67,7 +67,7 @@ describe("NanoTokenLifecycle — Milestone 2.5", function () {
     const pair = await ethers.getContractAt("NanoDexPair", pairAddress);
     await token.transfer(pairAddress, E("1000000"));
     await wbnb.deposit({ value: E("1000") });
-    await wbnb.transfer(pairAddress, E("1000000"));
+    await wbnb.transfer(pairAddress, E("1000"));
     await pair.mint(owner.address);
     const executor = await deploy("NanoTokenLiquidityExecutor", await router.getAddress(), await wbnb.getAddress());
     await token.setAutoLiquidityExecutor(await executor.getAddress());
