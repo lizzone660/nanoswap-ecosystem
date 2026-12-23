@@ -52,7 +52,7 @@ describe("NanoTokenLifecycle — Milestone 2.5", function () {
     expect(await token.balanceOf(externalPair.address)).eq(E("98.6"));
     expect(await token.balanceOf(owner.address)).eq(E("100000000.24"));
     expect(await token.balanceOf(treasury.address)).eq(E("1"));
-    await token.connect(externalPair).transfer(seller.address, E("10"));
+    await token.connect(externalPair).transfer(buyer.address, E("10"));
     expect(await token.balanceOf(buyer.address)).eq(E("899.85"));
   });
 
