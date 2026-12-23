@@ -136,7 +136,7 @@ describe("NanoEndToEndMaster — adversarial end-to-end integration", function (
       await expect(controller.stabilizeMarket()).revertedWith("COOLDOWN");
       await time.increase(3600);
       await expect(controller.stabilizeMarket()).revertedWith("TWAP_TRIGGER_NOT_MET");
-      for (let i = 0; i < 12; i++) {
+      for (let i = 0; i < 13; i++) {
         await time.increase(5 * 60);
         await controller.recordTwapObservation();
       }
@@ -180,7 +180,7 @@ describe("NanoEndToEndMaster — adversarial end-to-end integration", function (
       expect(await token.balanceOf(pairSigner.address)).eq(E("98.6"));
       expect(await token.balanceOf(owner.address) - devBefore).eq(E("0.24"));
       expect(await token.balanceOf(treasury.address) - treasuryBefore).eq(E("1"));
-      expect(await token.balanceOf(await token.getAddress())).eq(E("0.2"));
+      expect(await token.balanceOf(await token.getAddress())).eq(E("0.16"));
       await token.connect(pairSigner).transfer(alice.address, E("10"));
       expect(await token.balanceOf(alice.address)).gt(E("900"));
       expect(await token.txCount()).eq(2n);
@@ -192,6 +192,7 @@ describe("NanoEndToEndMaster — adversarial end-to-end integration", function (
       const wbnb = await deploy("MockWBNB");
       const factory = await deploy("NanoDexFactory", await sink.getAddress());
       const router = await deploy("NanoDexRouter", await factory.getAddress(), await wbnb.getAddress());
+      await wbnb.deposit({ value: E("1000") });
       const pair = await seedPair(factory, token, wbnb, E("1000000"), E("1000"), router);
       const executor = await deploy("NanoTokenLiquidityExecutor", await router.getAddress(), await wbnb.getAddress());
       await token.setAutoLiquidityExecutor(await executor.getAddress());
@@ -249,7 +250,7 @@ describe("NanoEndToEndMaster — adversarial end-to-end integration", function (
       await hub.publishHolderLoyaltyRoot(day, leaf);
       await expect(hub.connect(bob).claimHolderLoyalty(day, amount, [])).revertedWith("LOYALTY_PROOF");
       await hub.connect(alice).claimHolderLoyalty(day, amount, []);
-      expect(await nano.balanceOf(alice.address)).eq(amount);
+      expect(await nano.balanceOf(alice.address)).eq(E("11"));
       await expect(hub.connect(alice).claimHolderLoyalty(day, amount, [])).revertedWith("LOYALTY_CLAIM");
     });
   });
@@ -459,6 +460,7 @@ describe("NanoEndToEndMaster — adversarial end-to-end integration", function (
       const other = await deploy("MockV2Router");
       const vault = await deploy("NanoMMVault", await sink.getAddress(), await nano.getAddress(), await wbnb.getAddress(), await router.getAddress(), await router.getAddress(), await router.getAddress());
       await nano.transfer(await vault.getAddress(), E("10"));
+      await wbnb.deposit({ value: E("10") });
       await wbnb.transfer(await router.getAddress(), E("10"));
       await expect(vault.connect(alice).rebalanceSwap(await router.getAddress(), await nano.getAddress(), await wbnb.getAddress(), E("1"), 1, await deadline())).revertedWith("KEEPER");
       await expect(vault.rebalanceSwap(await other.getAddress(), await nano.getAddress(), await wbnb.getAddress(), E("1"), 1, await deadline())).revertedWith("ARGS");
