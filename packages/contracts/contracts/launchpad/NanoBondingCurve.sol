@@ -2,57 +2,88 @@
 pragma solidity ^0.8.20;
 import "@openzeppelin/contracts/access/Ownable.sol";
 import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import "@openzeppelin/contracts/utils/math/Math.sol";
 import "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
-
+interface IPriceFeed {function latestRoundData() external view returns(uint80,int256,uint256,uint256,uint80);function decimals() external view returns(uint8);}
+interface ICurveMigrationAdapter {function addLiquidityNative(address token,uint256 tokenAmount,address recipient) external payable returns(uint256,uint256,uint256);}
 contract NanoCurveToken is ERC20 {
-    address public immutable creator;
-    uint16 public immutable buyTaxBps;
-    uint16 public immutable sellTaxBps;
-    uint256 public immutable maxWallet;
-    constructor(string memory n,string memory s,uint256 supply,address c,uint16 bt,uint16 st,uint256 mw) ERC20(n,s) {
-        require(bt<=1000&&st<=1000,"TAX_LIMIT"); creator=c; buyTaxBps=bt; sellTaxBps=st; maxWallet=mw; _mint(c,supply);
-    }
+ using SafeERC20 for IERC20;
+ address public immutable creator; address public immutable curve; address public immutable treasury;
+ uint16 public immutable buyTaxBps; uint16 public immutable sellTaxBps; uint16 public immutable maxWalletBps;
+ uint256 public immutable maxWallet; mapping(address=>bool) public taxExempt; mapping(address=>bool) public walletExempt;
+ event ExemptionSet(address indexed account,bool exempt);
+ constructor(string memory n,string memory s,uint256 supply,address c,address curve_,address sink,uint16 bt,uint16 st,uint16 maxBps,address[3] memory venueExempt) ERC20(n,s) {
+  require(c!=address(0)&&curve_!=address(0)&&sink!=address(0)&&bt<=500&&st<=500&&maxBps<=10_000,"ARGS");
+  creator=c;curve=curve_;treasury=sink;buyTaxBps=bt;sellTaxBps=st;maxWalletBps=maxBps;maxWallet=maxBps==0?0:Math.mulDiv(supply,maxBps,10_000);
+  taxExempt[c]=true;taxExempt[sink]=true;walletExempt[c]=true;walletExempt[curve_]=true;walletExempt[sink]=true;for(uint256 i;i<3;i++){if(venueExempt[i]!=address(0)){taxExempt[venueExempt[i]]=true;walletExempt[venueExempt[i]]=true;}}_mint(curve_,supply);
+ }
+ function setExempt(address account,bool yes) external {require(msg.sender==creator&&account!=address(0),"CREATOR_OR_ACCOUNT");taxExempt[account]=yes;walletExempt[account]=yes;emit ExemptionSet(account,yes);}
+ function setTaxExempt(address account,bool yes) external {require(msg.sender==creator&&account!=address(0),"CREATOR_OR_ACCOUNT");taxExempt[account]=yes;emit ExemptionSet(account,yes);}
+ function setWalletExempt(address account,bool yes) external {require(msg.sender==creator&&account!=address(0),"CREATOR_OR_ACCOUNT");walletExempt[account]=yes;emit ExemptionSet(account,yes);}
+ function _update(address from,address to,uint256 value) internal override {
+  bool curveTrade=(from==curve&&to!=address(0))||(to==curve&&from!=address(0));
+  uint16 bps=from==curve?buyTaxBps:(to==curve?sellTaxBps:0);
+  if(curveTrade&&bps>0&&!taxExempt[from]&&!taxExempt[to]) {
+   uint256 tax=Math.mulDiv(value,bps,10_000);uint256 creatorPart=tax*80/100;uint256 treasuryPart=tax-creatorPart;
+   if(creatorPart>0)super._update(from,creator,creatorPart);if(treasuryPart>0)super._update(from,treasury,treasuryPart);value-=tax;
+  }
+  if(to!=address(0)&&to.code.length==0&&!walletExempt[to]&&maxWallet>0)require(balanceOf(to)+value<=maxWallet,"MAX_WALLET");
+  super._update(from,to,value);
+ }
 }
-contract NanoBondingCurve is Ownable, ReentrancyGuard {
-    using SafeERC20 for IERC20;
-    uint256 public constant BPS=10_000;
-    address public treasury;
-    address public immutable wrappedNative;
-    uint256 public curveFeeBps;
-    uint256 public targetWei;
-    uint256 public reserveWei;
-    address public token;
-    bool public graduated;
-    event Bought(address indexed buyer,uint256 bnbIn,uint256 tokensOut);
-    event Sold(address indexed seller,uint256 tokensIn,uint256 bnbOut);
-    constructor(address sink,address wbnb,uint256 target,uint256 feeBps) Ownable(msg.sender) {
-        require(sink!=address(0)&&wbnb!=address(0)&&target>0&&feeBps<=50,"ARGS"); treasury=sink; wrappedNative=wbnb; targetWei=target; curveFeeBps=feeBps;
-    }
-    function bindToken(address t) external onlyOwner { require(token==address(0)&&t!=address(0),"BOUND"); token=t; }
-    function quoteBuy(uint256 bnb) public view returns(uint256) {
-        uint256 supply=IERC20(token).totalSupply(); uint256 virtualBase=1e18+supply;
-        return bnb*1e18/virtualBase;
-    }
-    function buy(uint256 minOut) external payable nonReentrant returns(uint256 out) { return _buy(msg.sender,minOut); }
-    function buyFor(address receiver,uint256 minOut) external payable nonReentrant returns(uint256 out) {
-        require(receiver!=address(0),"RECEIVER"); return _buy(receiver,minOut);
-    }
-    function _buy(address receiver,uint256 minOut) private returns(uint256 out) {
-        require(!graduated&&token!=address(0)&&msg.value>0,"STATE");
-        uint256 fee=msg.value*curveFeeBps/BPS; if(fee>0) payable(treasury).transfer(fee);
-        uint256 net=msg.value-fee; out=quoteBuy(net); require(out>=minOut,"SLIPPAGE");
-        require(IERC20(token).balanceOf(address(this))>=out,"CURVE_INVENTORY");
-        reserveWei+=net; IERC20(token).safeTransfer(receiver,out); emit Bought(receiver,msg.value,out);
-        if(reserveWei>=targetWei) graduated=true;
-    }
-    function sell(uint256 amount,uint256 minBnb) external nonReentrant returns(uint256 out) {
-        require(!graduated&&amount>0,"STATE");
-        uint256 gross=amount*(1e18+IERC20(token).totalSupply())/1e18;
-        uint256 fee=gross*curveFeeBps/BPS; out=gross-fee; require(out>=minBnb&&out<=address(this).balance,"SLIPPAGE");
-        IERC20(token).safeTransferFrom(msg.sender,address(this),amount); reserveWei-=out;
-        if(fee>0) payable(treasury).transfer(fee); payable(msg.sender).transfer(out); emit Sold(msg.sender,amount,out);
-    }
-    receive() external payable {}
+contract NanoBondingCurve is Ownable,ReentrancyGuard {
+ using SafeERC20 for IERC20;
+ uint256 public constant BPS=10_000;uint256 public constant VIRTUAL_BNB=1 ether;uint256 public constant VIRTUAL_TOKEN=1_000_000_000 ether;uint256 public constant TARGET_RESERVE=24 ether;
+ address public treasury;address public immutable priceFeed;address public token;uint16 public immutable curveFeeBps;uint256 public immutable migrationFeeUsdE8;
+ uint256 public reserveWei;uint256 public virtualBnbReserve=VIRTUAL_BNB;uint256 public virtualTokenReserve=VIRTUAL_TOKEN;address[3] public adapters;bool public graduated;
+ event Bought(address indexed buyer,uint256 bnbIn,uint256 tokensOut,uint256 fee);event Sold(address indexed seller,uint256 tokensIn,uint256 bnbOut,uint256 fee);event Graduated(uint256 feeWei,uint256 liquidityWei);
+ constructor(address sink,address feed,uint16 feeBps,uint256 migrationUsdE8,address[3] memory venues) Ownable(msg.sender) {
+  require(sink!=address(0)&&feed!=address(0)&&feeBps<=25&&migrationUsdE8>0,"ARGS");treasury=sink;priceFeed=feed;curveFeeBps=feeBps;migrationFeeUsdE8=migrationUsdE8;adapters=venues;
+ }
+ function bindToken(address t) external onlyOwner {require(token==address(0)&&t!=address(0),"BOUND");token=t;}
+ function quoteBuy(uint256 amount) public view returns(uint256){return Math.mulDiv(virtualTokenReserve,amount,virtualBnbReserve+amount);}
+ function quoteSell(uint256 amount) public view returns(uint256){return Math.mulDiv(virtualBnbReserve,amount,virtualTokenReserve+amount);}
+ function buy(uint256 minTokensOut) external payable nonReentrant returns(uint256){return _buy(msg.sender,minTokensOut);}
+ function buyFor(address receiver,uint256 minTokensOut) external payable nonReentrant returns(uint256){require(receiver!=address(0),"RECEIVER");return _buy(receiver,minTokensOut);}
+ function _buy(address receiver,uint256 minOut) private returns(uint256 received) {
+  require(!graduated&&token!=address(0)&&msg.value>0,"STATE");uint256 fee=Math.mulDiv(msg.value,curveFeeBps,BPS);uint256 netBnb=msg.value-fee;uint256 grossTokens=quoteBuy(netBnb);
+  require(grossTokens>0&&IERC20(token).balanceOf(address(this))>=grossTokens,"INVENTORY");
+  virtualBnbReserve+=netBnb;virtualTokenReserve-=grossTokens;reserveWei+=netBnb;
+  if(fee>0){(bool ok,)=payable(treasury).call{value:fee}("");require(ok,"FEE_TRANSFER");}
+  uint256 beforeBal=IERC20(token).balanceOf(receiver);IERC20(token).safeTransfer(receiver,grossTokens);received=IERC20(token).balanceOf(receiver)-beforeBal;
+  require(received>=minOut,"MIN_TOKENS_OUT");emit Bought(receiver,msg.value,received,fee);
+  if(reserveWei>=TARGET_RESERVE)_graduate();
+ }
+ function sell(uint256 amount,uint256 minBnbOut) external nonReentrant returns(uint256 out) {
+  require(!graduated&&token!=address(0)&&amount>0,"STATE");uint256 beforeBal=IERC20(token).balanceOf(address(this));IERC20(token).safeTransferFrom(msg.sender,address(this),amount);uint256 curveTokens=IERC20(token).balanceOf(address(this))-beforeBal;
+  require(curveTokens>0,"ZERO_CURVE_INPUT");uint256 grossBnb=quoteSell(curveTokens);uint256 fee=Math.mulDiv(grossBnb,curveFeeBps,BPS);out=grossBnb-fee;
+  require(grossBnb<=reserveWei&&out>=minBnbOut&&grossBnb<=address(this).balance,"MIN_BNB_OUT");
+  virtualTokenReserve+=curveTokens;virtualBnbReserve-=grossBnb;reserveWei-=grossBnb;
+  if(fee>0){(bool feeOk,)=payable(treasury).call{value:fee}("");require(feeOk,"FEE_TRANSFER");}
+  (bool ok,)=payable(msg.sender).call{value:out}("");require(ok,"PAYOUT");emit Sold(msg.sender,amount,out,fee);
+ }
+ function migrationFeeWei() public view returns(uint256) {
+  (uint80 roundId,int256 answer,,uint256 updated,uint80 answeredInRound)=IPriceFeed(priceFeed).latestRoundData();require(answer>0&&updated>0&&updated<=block.timestamp&&block.timestamp-updated<=1 days&&answeredInRound>=roundId,"BAD_ORACLE");
+  uint8 d=IPriceFeed(priceFeed).decimals();require(d<=18,"FEED_DECIMALS");uint256 priceE8=d==8?uint256(answer):(d<8?uint256(answer)*(10**(8-d)):uint256(answer)/(10**(d-8)));
+  return Math.mulDiv(migrationFeeUsdE8,1e18,priceE8);
+ }
+ function _graduate() private {
+  require(!graduated,"GRADUATED");uint256 fee=migrationFeeWei();require(reserveWei>fee,"MIGRATION_FUNDS");
+  for(uint256 i;i<3;i++)require(adapters[i]!=address(0),"ADAPTER_MISSING");
+  graduated=true;uint256 liquidity=reserveWei-fee;reserveWei=0;
+  (bool ok,)=payable(treasury).call{value:fee}("");require(ok,"MIGRATION_FEE");
+  uint256 tokenBal=IERC20(token).balanceOf(address(this));uint256 b0=liquidity*60/100;uint256 b1=liquidity*25/100;uint256 b2=liquidity-b0-b1;
+  uint256 t0=tokenBal*60/100;uint256 t1=tokenBal*25/100;uint256 t2=tokenBal-t0-t1;
+  IERC20(token).forceApprove(adapters[0],t0);IERC20(token).forceApprove(adapters[1],t1);IERC20(token).forceApprove(adapters[2],t2);
+  ICurveMigrationAdapter(adapters[0]).addLiquidityNative{value:b0}(token,t0,0x000000000000000000000000000000000000dEaD);
+  ICurveMigrationAdapter(adapters[1]).addLiquidityNative{value:b1}(token,t1,0x000000000000000000000000000000000000dEaD);
+  ICurveMigrationAdapter(adapters[2]).addLiquidityNative{value:b2}(token,t2,0x000000000000000000000000000000000000dEaD);
+  IERC20(token).forceApprove(adapters[0],0);IERC20(token).forceApprove(adapters[1],0);IERC20(token).forceApprove(adapters[2],0);
+  uint256 dust=address(this).balance;if(dust>0){(bool sent,)=payable(treasury).call{value:dust}("");require(sent,"BNB_DUST");}
+  uint256 tokenDust=IERC20(token).balanceOf(address(this));if(tokenDust>0)IERC20(token).safeTransfer(treasury,tokenDust);
+  emit Graduated(fee,liquidity);
+ }
+ receive() external payable {}
 }

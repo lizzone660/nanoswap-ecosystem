@@ -27,8 +27,7 @@ contract NanoTreasurySplitter is Ownable, ReentrancyGuard {
     uint256 public slippageBps = 100;
     uint256 private constant BPS = 10_000;
     address public constant DEAD = 0x000000000000000000000000000000000000dEaD;
-    mapping(address=>bool) public feeSource;
-    event FeeSourceSet(address indexed source,bool enabled);
+    event FeeNotified(address indexed source,address indexed asset,uint256 amount);
     event ThresholdSet(uint256 value);
     event ValuationConfigSet(address indexed router,address indexed wrappedNative,uint256 slippageBps);
     event Distributed(uint256 bnbIn,uint256 usdtFromBnb,uint256 usdtTotal,uint256 adminAmount,uint256 nanoAmount,uint256 pancakeAmount,uint256 biswapAmount);
@@ -37,18 +36,17 @@ contract NanoTreasurySplitter is Ownable, ReentrancyGuard {
         adminProfitWallet=admin; nanoToken=nano; usdt=stable;
     }
     function configureValuation(address router,address wbnb,uint256 slippage) external onlyOwner {
-        require(router!=address(0)&&wbnb!=address(0)&&slippage<=1_000,"VALUATION_ARGS");
+        require(router!=address(0)&&router.code.length>0&&wbnb!=address(0)&&slippage<=1_000,"VALUATION_ARGS");
         valuationRouter=INanoTreasuryRouter(router); wrappedNative=wbnb; slippageBps=slippage;
         emit ValuationConfigSet(router,wbnb,slippage);
     }
     function configureAdapters(address nanoDex,address pancake,address biswap) external onlyOwner {
-        require(nanoDex!=address(0)&&pancake!=address(0)&&biswap!=address(0),"ADAPTER");
+        require(nanoDex!=address(0)&&nanoDex.code.length>0&&pancake!=address(0)&&pancake.code.length>0&&biswap!=address(0)&&biswap.code.length>0,"ADAPTER");
         nanoAdapter=nanoDex; pancakeAdapter=pancake; biswapAdapter=biswap;
     }
     function setAdminProfitWallet(address wallet) external onlyOwner { require(wallet!=address(0),"WALLET"); adminProfitWallet=wallet; }
-    function setFeeSource(address source,bool allowed) external onlyOwner { require(source!=address(0),"SOURCE"); feeSource[source]=allowed; emit FeeSourceSet(source,allowed); }
     function setThreshold(uint256 value) external onlyOwner { require(value>=25e18&&value<=50e18,"THRESHOLD_RANGE"); thresholdUsdt=value; emit ThresholdSet(value); }
-    function notifyFee(address,uint256) external view { require(feeSource[msg.sender],"SOURCE"); }
+    function notifyFee(address asset,uint256 amount) external { require(msg.sender.code.length>0&&asset!=address(0)&&amount>0,"FEE_ARGS"); emit FeeNotified(msg.sender,asset,amount); }
     function bnbValueUsdt() public view returns(uint256) {
         uint256 bnb=address(this).balance;
         if(bnb==0) return 0;

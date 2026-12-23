@@ -1,40 +1,25 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.20;
 import "@openzeppelin/contracts/access/Ownable.sol";
+import "@openzeppelin/contracts/utils/Pausable.sol";
 import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
-import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import "@openzeppelin/contracts/utils/math/Math.sol";
 import "./NanoBondingCurve.sol";
-contract NanoLaunchpad is Ownable, ReentrancyGuard {
-    uint256 public constant PROMO_COUNT=250;
-    uint256 public constant FREE_PER_WALLET=2;
-    uint256 public creationFeeWei=1e15; // placeholder until a live BNB/USD oracle is integrated
-    uint256 public minimumDevBuyWei=1e15; // placeholder, not a USD-pegged amount
-    uint256 public migrationPromoFeeWei=5e15;
-    uint256 public migrationPaidFeeWei=5e17;
-    address public treasury;
-    address public immutable wbnb;
-    uint256 public totalCreated;
-    mapping(address=>uint256) public freeCreated;
-    address[] public curves;
-    event CurveCreated(address indexed creator,address indexed token,address curve,uint256 index);
-    constructor(address sink,address wrapped) Ownable(msg.sender) { require(sink!=address(0)&&wrapped!=address(0),"ARGS"); treasury=sink; wbnb=wrapped; }
-    function configureFees(uint256 createFee,uint256 minBuy,uint256 promoMigration,uint256 paidMigration) external onlyOwner {
-        creationFeeWei=createFee; minimumDevBuyWei=minBuy; migrationPromoFeeWei=promoMigration; migrationPaidFeeWei=paidMigration;
-    }
-    function createToken(string calldata name_,string calldata symbol_,uint256 supply,uint256 target,uint16 buyTax,uint16 sellTax,uint256 maxWallet,uint256 curveFeeBps) external payable nonReentrant returns(address token,address curve) {
-        bool promo=totalCreated<PROMO_COUNT;
-        bool admin=msg.sender==owner();
-        if(promo&&!admin) { require(freeCreated[msg.sender]<FREE_PER_WALLET,"FREE_LIMIT"); require(msg.value>=minimumDevBuyWei,"DEV_BUY"); freeCreated[msg.sender]++; }
-        else if(!admin) require(msg.value>=creationFeeWei+minimumDevBuyWei,"FEE_AND_BUY");
-        uint256 fee=(!promo&&!admin)?creationFeeWei:0; if(fee>0) payable(treasury).transfer(fee);
-        NanoCurveToken t=new NanoCurveToken(name_,symbol_,supply,address(this),buyTax,sellTax,maxWallet);
-        NanoBondingCurve c=new NanoBondingCurve(treasury,wbnb,target,promo?0:curveFeeBps);
-        c.bindToken(address(t));
-        require(IERC20(address(t)).transfer(address(c),supply),"SEED");
-        token=address(t); curve=address(c); curves.push(curve); totalCreated++;
-        uint256 devBuy=msg.value-fee;
-        if(devBuy>0) c.buyFor{value:devBuy}(msg.sender,0);
-        emit CurveCreated(msg.sender,token,curve,totalCreated);
-    }
-    function curveCount() external view returns(uint256){return curves.length;}
+contract NanoLaunchpad is Ownable,Pausable,ReentrancyGuard {
+ uint256 public constant PROMO_COUNT=250;uint256 public constant FREE_PER_WALLET=2;uint256 public constant MIN_DEV_BUY_USD_E8=100_000_000;
+ uint256 public totalCreated;address public treasury;address public immutable priceFeed;address[3] public adapters;mapping(address=>uint256) public freeCreated;address[] public curves;
+ event CurveCreated(address indexed creator,address indexed token,address curve,uint256 index,bool promo);
+ constructor(address sink,address feed,address[3] memory venues) Ownable(msg.sender){require(sink!=address(0)&&feed!=address(0),"ARGS");treasury=sink;priceFeed=feed;adapters=venues;}
+ function pause() external onlyOwner{_pause();}function unpause() external onlyOwner{_unpause();}
+ function minimumDevBuyWei() public view returns(uint256){(uint80 roundId,int256 answer,,uint256 updated,uint80 answeredInRound)=IPriceFeed(priceFeed).latestRoundData();require(answer>0&&updated>0&&updated<=block.timestamp&&block.timestamp-updated<=1 days&&answeredInRound>=roundId,"BAD_ORACLE");uint8 d=IPriceFeed(priceFeed).decimals();require(d<=18,"FEED_DECIMALS");uint256 normalized=uint256(answer)*(10**(18-d));return Math.mulDiv(MIN_DEV_BUY_USD_E8,1e18,normalized/1e10);}
+ function curveFeeBpsForIndex(uint256 index) public pure returns(uint16){require(index>0,"INDEX");return index<=PROMO_COUNT?0:25;}
+ function migrationFeeUsdE8ForIndex(uint256 index) public pure returns(uint256){require(index>0,"INDEX");return index<=PROMO_COUNT?150_000_000:200_000_000;}
+ function createToken(string calldata name_,string calldata symbol_,uint256 supply,uint16 buyTax,uint16 sellTax,uint16 maxWalletBps) external payable whenNotPaused nonReentrant returns(address token,address curve){
+  uint256 index=totalCreated+1;bool promo=index<=PROMO_COUNT;if(promo){require(freeCreated[msg.sender]<FREE_PER_WALLET,"FREE_LIMIT");freeCreated[msg.sender]++;}
+  require(msg.value>=minimumDevBuyWei(),"DEV_BUY");address[3] memory venues=adapters;
+  NanoBondingCurve c=new NanoBondingCurve(treasury,priceFeed,curveFeeBpsForIndex(index),migrationFeeUsdE8ForIndex(index),venues);
+  NanoCurveToken t=new NanoCurveToken(name_,symbol_,supply,msg.sender,address(c),treasury,buyTax,sellTax,maxWalletBps,venues);c.bindToken(address(t));
+  token=address(t);curve=address(c);curves.push(curve);totalCreated=index;c.buyFor{value:msg.value}(msg.sender,0);emit CurveCreated(msg.sender,token,curve,index,promo);
+ }
+ function setAdapters(address[3] calldata venues) external onlyOwner{adapters=venues;}function setTreasury(address sink) external onlyOwner{require(sink!=address(0),"SINK");treasury=sink;}function curveCount() external view returns(uint256){return curves.length;}
 }

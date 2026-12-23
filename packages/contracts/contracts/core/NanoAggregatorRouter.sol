@@ -9,7 +9,7 @@ interface IExternalDexRouter {
 }
 contract NanoAggregatorRouter is Ownable,ReentrancyGuard {
  using SafeERC20 for IERC20;
- uint256 public constant FEE_BPS=125; // 0.125%
+ uint256 public constant FEE_BPS=50; // 0.05% integrator fee
  address public treasury;
  mapping(address=>bool) public approvedRouter;
  constructor(address sink) Ownable(msg.sender){require(sink!=address(0),"SINK");treasury=sink;}
@@ -21,5 +21,6 @@ contract NanoAggregatorRouter is Ownable,ReentrancyGuard {
   if(fee>0) IERC20(tokenIn).safeTransfer(treasury,fee);
   IERC20(tokenIn).forceApprove(router,net);
   amounts=IExternalDexRouter(router).swapExactTokensForTokens(net,minOut,path,msg.sender,deadline);
+  IERC20(tokenIn).forceApprove(router,0);
  }
 }

@@ -1,27 +1,39 @@
 # NanoSwap implementation status and release blockers
 
-The Solidity files in this commit are an **unverified development baseline**, not a production-ready protocol. They have not been compiled, unit-tested, fuzzed, formally verified, audited, or deployed. Do not deploy to BSC mainnet or use real funds.
+Status as of Milestone 2 implementation. The code has been compiled locally and the Hardhat suite passes against deterministic mocks. This is a tested development candidate, **not a production-ready or independently audited protocol**. Do not deploy with real funds until the remaining external-integration and security work below is completed.
 
-## Implemented baseline surfaces
-- Hardhat configuration targets Solidity 0.8.20, optimizer 200, BSC testnet (97) and mainnet (56).
-- Basic factory/pair/router architecture, 0.125% pair fee calculation, and a flash-loan callback/repayment path.
-- NANO token with owner-managed external-pair tax configuration and exemptions.
-- Treasury distribution adapter interface and configurable USDT threshold.
-- Launchpad promo counters, token/curve deployment, curve inventory seeding, and a creator buy.
-- Aggregator wrapper for owner-approved external routers.
-- Pair creation-code hash script.
+## Implemented and locally tested
 
-## Mandatory blockers before production
-1. **Compile and test:** run npm install and npx hardhat compile, then add unit, integration, invariant, fuzz and fork tests. No successful compile/test result is claimed by this commit.
-2. **Treasury is incomplete:** current splitter only accepts a USDT distribution call. It does not value BNB against USD, does not split native BNB, and delegates conversion/liquidity to adapters that are not implemented or deployed. Adapter addresses and trust assumptions need an audited design.
-3. **Tri-DEX migration is not implemented:** launchpad currently marks a curve graduated when the reserve target is reached. It does not deduct the migration fee, create pools on three DEXs, distribute 60/25/15 liquidity, or burn LP tokens.
-4. **Bonding curve economics need redesign:** the current linear placeholder quote and sell formula are not a mathematically matched invariant and must not be used with value. Buy/sell pricing, reserve solvency, fee accounting, tax semantics and graduation must be specified and proven.
-5. **Custom token parameters are not enforced:** buy/sell tax and max-wallet values are stored on NanoCurveToken but no transfer restrictions/tax logic currently applies.
-6. **Flash-loan standard compliance:** formally implement the ERC-3156 lender interface and test callback magic value, allowance repayment, fee rounding, unsupported assets, reentrancy and failure atomicity.
-7. **Pair/router completeness:** the current router supports single-hop swaps and liquidity adds only; it is not a complete Uniswap V2 periphery port. Add LP burn/remove-liquidity, multi-hop routes, reserve sync/skim, oracle/TWAP and fee-on-transfer handling.
-8. **Tax and DEX integration:** validate external pair addresses, tax-on-buy/sell behavior, router compatibility and exemption policy against real PancakeSwap/Biswap deployments. Owner-managed pair configuration is a trust and operational risk.
-9. **Init hash:** run npm run hash after successful compilation and commit the generated NanoDexLibrary.sol hash. The checked-in bytes32(0) is intentionally a placeholder and CREATE2 pair prediction is invalid until replaced.
-10. **Security controls:** add pausing/emergency controls, timelocks/multisig ownership, bounded approvals, oracle freshness checks, slippage/deadline protection, withdrawal safeguards and independent audit.
+- Solidity 0.8.20, optimizer 200 and `viaIR: true`.
+- NanoDexFactory stablecoin-pair classification: 0 bps for pairs where both assets are owner-whitelisted stablecoins; 10 bps (0.10%) for other pairs.
+- NanoDexPair formal ERC-3156 lender interface, 2 bps (0.02%) fee, callback magic-value validation, repayment pull and reentrancy guard. NanoAggregatorRouter adds a 5 bps (0.05%) integrator fee.
+- NANO 1% tax on configured PancakeSwap/Biswap pair transfers; owner-managed `excludeFromTax` exemptions. Internal NanoSwap pair, treasury, owner, adapter contracts and optional CEX wallets are exempted by deployment script.
+- Permanent $0 token-creation fee. First 250 launches have 0 bps curve fee and $1.50 USD-denominated migration fee; later launches have 25 bps (0.25%) curve fee and $2.00 migration fee. First 250 promo launches are limited to two per creator wallet.
+- Mandatory initial developer purchase of at least $1 equivalent in BNB using the configured BNB/USD feed.
+- Launchpad emergency pause blocks new token creation; it does not pause existing curve sell/withdrawal operations.
+- NanoCurveToken enforces curve buy/sell taxes up to 5%, with 80% of tax to creator and 20% to treasury, and an optional max-wallet limit expressed in basis points of total supply. Contract recipients are exempt from the EOA max-wallet cap; creator can configure additional exemptions.
+- NanoBondingCurve uses virtual-reserve constant-product quotes, fee-aware reserve accounting, `minTokensOut` / `minBnbOut` guards, Chainlink round/freshness validation, and atomic graduation.
+- TriDexRouterAdapter supports NanoSwap's custom router and standard Uniswap-V2-compatible routers. Treasury distribution swaps stablecoin into NANO and WBNB, then adds NANO/WBNB liquidity. Graduation routes 60% / 25% / 15% of BNB and token inventory to NanoSwap / PancakeSwap / Biswap. LP recipient is the dead address.
+- NanoTreasurySplitter values BNB with NanoDexRouter `getAmountsOut`, enforces a configurable $25-$50 threshold, and distributes 50% to admin, 25% to NanoSwap LP and 25% to external DEX LP (12.5% each).
+- Deployment script deploys and wires the contracts, creates initial pair addresses, configures NANO tax exemptions/pairs, and exports `packages/frontend/src/config/deployedAddresses.json`.
+- GitHub Actions pipeline compiles, regenerates the pair init-code hash, recompiles, runs Hardhat tests, and supports manual BSC testnet/mainnet deployment and BscScan verification.
+- Local test result: **11 passing** using mock ERC20, mock price feed, mock wrapped BNB and mock V2 routers.
+
+## Remaining release blockers
+
+1. **Real-network integration:** run BSC testnet deployment and fork tests against the exact PancakeSwap/Biswap router and factory versions, WBNB/USDT addresses and Chainlink feed. Mock-router success does not prove compatibility with live venues.
+2. **Initial liquidity and treasury routes:** create and seed the required NanoSwap NANO/WBNB, WBNB/USDT and NANO/USDT pools. External PancakeSwap/Biswap NANO/WBNB pools and treasury swap routes must have usable liquidity before treasury distribution or graduation can succeed.
+3. **External fee/tax behavior:** verify PancakeSwap/Biswap pair detection and NANO 1% tax behavior for buys, sells, LP adds/removals, aggregators, routers, CEX hot wallets and fee-on-transfer routing. Owner configuration is a trust and operational risk.
+4. **Security testing:** add fuzz, invariant, property-based and adversarial tests for curve solvency, rounding, oracle failures, fee-on-transfer tokens, adapter callbacks, flash-loan reentrancy, reserve manipulation and atomic rollback. The current 10 tests are not exhaustive.
+5. **Protocol completeness:** NanoDexRouter remains a limited single-hop router. LP removal/burn, multi-hop swaps, `skim`/`sync`, robust oracle/TWAP, fee-on-transfer route support and complete Uniswap-V2 periphery compatibility are not implemented.
+6. **Governance and operations:** move privileged ownership to a multisig/timelock, define pause/unpause authority, rotate keys securely, configure CEX exemptions, monitor Chainlink staleness and treasury distributions, and establish incident procedures.
+7. **Deployment validation:** verify all deployed bytecode and constructor arguments on BscScan, validate CREATE2 hash against deployed factory behavior, and confirm exported frontend addresses for each chain/environment.
+8. **Independent audit:** commission an independent audit of the exact deployed source, bytecode, router adapters, tax policy and economic assumptions before mainnet use.
+
+## Fee benchmark note
+
+The code implements the fee numbers specified in the product brief. Claims that these rates are cheaper than every DEX or that competitor fees are fixed are not independently established here; DEX fees vary by chain, pool, product, token tax and time.
 
 ## Release rule
-Only label this protocol production-ready after all blockers are closed, tests pass in CI, testnet deployment/fork validation succeeds, and an independent audit has reviewed the exact final bytecode and configuration.
+
+Treat this as a locally compile-verified and mock-tested development candidate only. Production status requires successful BSC testnet/fork validation, completion of the remaining blockers, and independent audit approval of the exact final deployment.

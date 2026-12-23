@@ -12,9 +12,9 @@ interface INanoTreasurySink { function notifyFee(address asset,uint256 amount) e
 contract NanoDexPair is ERC20, ReentrancyGuard, IERC3156FlashLender {
     using SafeERC20 for IERC20;
     uint256 public constant MINIMUM_LIQUIDITY=1_000;
-    uint256 public constant SWAP_FEE_BPS=125;
-    uint256 public constant FEE_DENOMINATOR=100_000;
-    uint256 public constant FLASH_FEE_BPS=25;
+    uint256 public constant FEE_DENOMINATOR=10_000;
+    uint256 public constant FLASH_FEE_BPS=2;
+    uint16 public swapFeeBps;
     address public immutable factory;
     address public token0; address public token1; address public treasury;
     uint112 private reserve0; uint112 private reserve1; uint32 private lastTimestamp;
@@ -25,10 +25,10 @@ contract NanoDexPair is ERC20, ReentrancyGuard, IERC3156FlashLender {
     event Sync(uint112 reserve0,uint112 reserve1);
     event FlashLoan(address indexed receiver,address indexed token,uint256 amount,uint256 fee);
     constructor() ERC20("NanoSwap LP","NANO-LP") { factory=msg.sender; }
-    function initialize(address a,address b,address feeSink) external {
+    function initialize(address a,address b,address feeSink,uint16 feeBps) external {
         require(msg.sender==factory&&!initialized,"PAIR_INIT");
-        require(a!=address(0)&&b!=address(0)&&a!=b&&feeSink!=address(0),"PAIR_ARGS");
-        (token0,token1)=a<b?(a,b):(b,a); treasury=feeSink; initialized=true;
+        require(a!=address(0)&&b!=address(0)&&a!=b&&feeSink!=address(0)&&feeBps<=10,"PAIR_ARGS");
+        (token0,token1)=a<b?(a,b):(b,a); treasury=feeSink; swapFeeBps=feeBps; initialized=true;
     }
     function getReserves() external view returns(uint112,uint112,uint32) { return(reserve0,reserve1,lastTimestamp); }
     function _update() private {
@@ -49,7 +49,7 @@ contract NanoDexPair is ERC20, ReentrancyGuard, IERC3156FlashLender {
         (uint256 rin,uint256 rout)=zero?(uint256(reserve0),uint256(reserve1)):(uint256(reserve1),uint256(reserve0));
         require(amountOut>0&&amountOut<rout,"BAD_OUT");
         uint256 balIn=IERC20(input).balanceOf(address(this)); uint256 amountIn=balIn-rin; require(amountIn>0,"NO_INPUT");
-        fee=amountIn*SWAP_FEE_BPS/FEE_DENOMINATOR; uint256 net=amountIn-fee;
+        fee=amountIn*swapFeeBps/FEE_DENOMINATOR; uint256 net=amountIn-fee;
         uint256 expected=net*rout/(rin+net); require(amountOut<=expected,"K");
         if(fee>0) { IERC20(input).safeTransfer(treasury,fee); INanoTreasurySink(treasury).notifyFee(input,fee); }
         IERC20(zero?token1:token0).safeTransfer(to,amountOut); _update(); emit Swap(msg.sender,input,amountIn,amountOut,to,fee);
