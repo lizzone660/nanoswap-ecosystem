@@ -274,6 +274,56 @@ contract NanoMigrationMockPriceFeed {
     }
 }
 
-contract NanoLiquidityExecutorHarness {
-    function swapBackAndBurnLP(address, address, uint256, address, uint16) external pure returns (uint256) { return 0; }
+interface INanoAutoLiquidityRouter {
+    function addLiquidity(address tokenA, address tokenB, uint256 amountA, uint256 amountB, address to) external returns (uint256 liquidity);
+}
+
+contract NanoTokenLiquidityExecutor is ReentrancyGuard {
+    using SafeERC20 for IERC20;
+    address public immutable router;
+    address public immutable wbnb;
+    address public constant DEAD = 0x000000000000000000000000000000000000dEaD;
+
+    constructor(address router_, address wbnb_) {
+        require(router_ != address(0) && wbnb_ != address(0), "EXECUTOR_ARGS");
+        router = router_;
+        wbnb = wbnb_;
+    }
+
+    function swapBackAndBurnLP(address token, address pair, uint256 amount, address lpRecipient, uint16 maxImpactBps) external nonReentrant returns (uint256 lpBurned) {
+        require(msg.sender == token && lpRecipient == DEAD && amount > 1 && maxImpactBps > 0 && maxImpactBps <= 25, "EXECUTOR_AUTH");
+        address expectedPair = INanoMigrationFactory(INanoMigrationRouter(router).factory()).getPair(token, wbnb);
+        require(pair == expectedPair && pair != address(0), "EXECUTOR_PAIR");
+        INanoMigrationPair p = INanoMigrationPair(pair);
+        (uint112 r0, uint112 r1,) = p.getReserves();
+        uint256 tokenReserve = p.token0() == token ? uint256(r0) : uint256(r1);
+        require(amount <= Math.mulDiv(tokenReserve, maxImpactBps, 10_000), "EXECUTOR_IMPACT");
+
+        IERC20(token).safeTransferFrom(msg.sender, address(this), amount);
+        uint256 swapAmount = amount / 2;
+        uint256 liquidityTokenAmount = amount - swapAmount;
+        address[] memory path = new address[](2);
+        path[0] = token;
+        path[1] = wbnb;
+        uint256[] memory quote = INanoMigrationRouter(router).getAmountsOut(swapAmount, path);
+        uint256 minWbnb = Math.mulDiv(quote[1], 9_900, 10_000);
+        IERC20(token).forceApprove(router, swapAmount);
+        uint256[] memory swapped = INanoMigrationRouter(router).swapExactTokensForTokens(swapAmount, minWbnb, path, address(this), block.timestamp);
+        IERC20(token).forceApprove(router, 0);
+
+        IERC20(token).forceApprove(router, liquidityTokenAmount);
+        IERC20(wbnb).forceApprove(router, swapped[1]);
+        uint256 lpBefore = IERC20(pair).balanceOf(DEAD);
+        INanoAutoLiquidityRouter(router).addLiquidity(token, wbnb, liquidityTokenAmount, swapped[1], DEAD);
+        uint256 lpAfter = IERC20(pair).balanceOf(DEAD);
+        require(lpAfter > lpBefore, "LP_NOT_BURNED");
+        lpBurned = lpAfter - lpBefore;
+        IERC20(token).forceApprove(router, 0);
+        IERC20(wbnb).forceApprove(router, 0);
+
+        uint256 tokenDust = IERC20(token).balanceOf(address(this));
+        uint256 wbnbDust = IERC20(wbnb).balanceOf(address(this));
+        if (tokenDust > 0) IERC20(token).safeTransfer(msg.sender, tokenDust);
+        if (wbnbDust > 0) IERC20(wbnb).safeTransfer(msg.sender, wbnbDust);
+    }
 }

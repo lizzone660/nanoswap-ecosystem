@@ -58,18 +58,24 @@ describe("NanoTokenLifecycle — Milestone 2.5", function () {
 
   it("caps the 40% auto-liquidity swapback input at 0.25% of the pair token reserve", async () => {
     const token = await deploy("NanoToken", treasury.address, E("1"));
-    // The pair is initialized through a factory in production; this test verifies the public cap formula
-    // through a small executor harness and the token's rejection path for an over-cap request.
-    const factory = await deploy("NanoDexFactory", treasury.address);
-    await factory.createPair(await token.getAddress(), cex.address);
-    const pairAddress = await factory.getPair(await token.getAddress(), cex.address);
-    const p = await ethers.getContractAt("NanoDexPair", pairAddress);
+    const sink = await deploy("MockFeeSink");
+    const wbnb = await deploy("MockWBNB");
+    const factory = await deploy("NanoDexFactory", await sink.getAddress());
+    const router = await deploy("NanoDexRouter", await factory.getAddress(), await wbnb.getAddress());
+    await factory.createPair(await token.getAddress(), await wbnb.getAddress());
+    const pairAddress = await factory.getPair(await token.getAddress(), await wbnb.getAddress());
+    const pair = await ethers.getContractAt("NanoDexPair", pairAddress);
     await token.transfer(pairAddress, E("1000000"));
-    const sink = await deploy("NanoLiquidityExecutorHarness");
-    await token.setAutoLiquidityExecutor(await sink.getAddress());
-    // A zero-reserve pair has no executable cap; a nonzero reserve is seeded by the token transfer above.
-    await expect(token.processAutoLiquidity(pairAddress, E("1000"))).revertedWith("SWAPBACK_IMPACT");
-    expect(await p.token0()).not.eq(ethers.ZeroAddress);
+    await wbnb.deposit({ value: E("1000000") });
+    await wbnb.transfer(pairAddress, E("1000000"));
+    await pair.mint(owner.address);
+    const executor = await deploy("NanoTokenLiquidityExecutor", await router.getAddress(), await wbnb.getAddress());
+    await token.setAutoLiquidityExecutor(await executor.getAddress());
+    await token.transfer(await token.getAddress(), E("2500"));
+    await expect(token.processAutoLiquidity(pairAddress, E("2500.1"))).revertedWith("SWAPBACK_IMPACT");
+    const lpBefore = await pair.balanceOf(DEAD);
+    await token.processAutoLiquidity(pairAddress, E("2500"));
+    expect(await pair.balanceOf(DEAD)).gt(lpBefore);
   });
 
   it("caps the burn at the exact 500M floor and permanently disables the burn phase", async () => {
@@ -119,8 +125,9 @@ describe("NanoTokenLifecycle — Milestone 2.5", function () {
     const wbnb = await deploy("MockWBNB");
     const adapters = [];
     const venues = [];
+    const feeSink = await deploy("MockFeeSink");
     for (let i = 0; i < 3; i++) {
-      const factory = await deploy("NanoDexFactory", treasury.address);
+      const factory = await deploy("NanoDexFactory", await feeSink.getAddress());
       const router = await deploy("NanoDexRouter", await factory.getAddress(), await wbnb.getAddress());
       const adapter = await deploy("TriDexRouterAdapter", await router.getAddress(), await token.getAddress(), await wbnb.getAddress(), treasury.address, true);
       adapters.push(await adapter.getAddress());
