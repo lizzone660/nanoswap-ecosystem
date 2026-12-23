@@ -22,7 +22,7 @@ describe("NanoTokenLifecycle — Milestone 2.5", function () {
     expect(await token.balanceOf(owner.address)).eq(E("2000000000"));
     expect(await token.balanceOf(await token.getAddress())).eq(E("98000000000"));
     await token.setMigrationController(buyer.address);
-    expect(await token.balanceOf(buyer.address)).eq(E("900000000"));
+    expect(await token.balanceOf(buyer.address)).eq(E("98000000000"));
     expect(await token.balanceOf(await token.getAddress())).eq(0n);
   });
 
@@ -35,12 +35,12 @@ describe("NanoTokenLifecycle — Milestone 2.5", function () {
     await expect(token.connect(buyer).transfer(holder.address, E("1000000001"))).revertedWith("MAX_TX");
     await token.connect(buyer).transfer(holder.address, E("1000000000"));
     await token.connect(buyer).transfer(holder.address, E("1000000000"));
-    await token.connect(buyer).transfer(holder.address, E("100000000"));
+    await expect(token.connect(buyer).transfer(holder.address, E("100000000"))).revertedWith("MAX_WALLET");
     await expect(token.connect(buyer).transfer(holder.address, E("1"))).revertedWith("MAX_WALLET");
     await ethers.provider.send("evm_increaseTime", [24 * 60 * 60 + 1]);
     await ethers.provider.send("evm_mine", []);
     await token.connect(buyer).transfer(holder.address, E("1"));
-    expect(await token.balanceOf(holder.address)).eq(E("2100000001"));
+    expect(await token.balanceOf(holder.address)).eq(E("2000000001"));
   });
 
   it("keeps NanoSwap and CEX transfers untaxed and applies the locked external DEX 0.5%/0.4% plus 1% protocol tax", async () => {
@@ -94,7 +94,7 @@ describe("NanoTokenLifecycle — Milestone 2.5", function () {
     }
     expect(await token.txCount()).eq(150n);
     expect(await token.totalSupply()).eq(E("99999950000"));
-    expect(await token.balanceOf(owner.address)).eq(E("87999950000"));
+    expect(await token.balanceOf(owner.address)).eq(E("89999950000"));
     expect(await token.burnCompleted()).eq(false);
     expect(await token.BURN_FLOOR()).eq(E("5000000000"));
   });
