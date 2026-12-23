@@ -138,7 +138,9 @@ describe("NanoTokenLifecycle — Milestone 2.5", function () {
     await controller.connect(buyer).buy(0, { value: gross });
     expect(await controller.graduated()).eq(true);
     expect(await token.postMigrationEnabled()).eq(true);
-    expect(await controller.marketReserve()).gt(0);
+    expect(await controller.marketReserve()).gt(E("95000000000"));
+    expect(await token.balanceOf(await controller.getAddress())).gte(E("95000000000"));
+    expect(await controller.BURN_RESERVE()).eq(E("95000000000"));
     expect(await controller.VENUE_BNB_USD()).eq(E("17000"));
     expect(await controller.VENUE_NANO_USD()).eq(E("17000"));
     for (const venue of venues) {

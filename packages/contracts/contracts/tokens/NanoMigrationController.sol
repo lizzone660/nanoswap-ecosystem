@@ -40,6 +40,7 @@ contract NanoMigrationController is Ownable, ReentrancyGuard {
     uint256 public constant TARGET_USD = 51_000 ether;
     uint256 public constant VENUE_BNB_USD = 17_000 ether;
     uint256 public constant VENUE_NANO_USD = 17_000 ether;
+    uint256 public constant BURN_RESERVE = 95_000_000_000 ether;
     uint256 public constant FEE_BPS = 100;
     uint256 public constant FEE_PAYOUT_USD = 10 ether;
     uint256 public constant TWAP_WINDOW = 1 hours;
@@ -57,7 +58,8 @@ contract NanoMigrationController is Ownable, ReentrancyGuard {
     address[3] public adapters;
 
     uint256 public virtualBnbReserve = 1 ether;
-    uint256 public virtualNanoReserve = 98_000_000_000 ether;
+    // Only 3B NANO is exposed to curve sales; the remaining 95B is reserved for the fixed burn path.
+    uint256 public virtualNanoReserve = 3_000_000_000 ether;
     uint256 public reserveWei;
     uint256 public pendingCurveFees;
     uint256 public marketReserve;
@@ -228,7 +230,10 @@ contract NanoMigrationController is Ownable, ReentrancyGuard {
         (uint112 r0, uint112 r1,) = p.getReserves();
         uint256 nanoReserve = p.token0() == nano ? uint256(r0) : uint256(r1);
         uint256 cap = Math.mulDiv(nanoReserve, MAX_POOL_SELL_BPS, BPS);
+        uint256 vaultBalance = IERC20(nano).balanceOf(address(this));
+        uint256 spendableAboveBurnReserve = vaultBalance > BURN_RESERVE ? vaultBalance - BURN_RESERVE : 0;
         nanoSold = marketReserve < cap ? marketReserve : cap;
+        if (nanoSold > spendableAboveBurnReserve) nanoSold = spendableAboveBurnReserve;
         require(nanoSold > 0, "ZERO_STABILIZE_AMOUNT");
         address[] memory path = new address[](2);
         path[0] = nano;

@@ -180,6 +180,7 @@ contract NanoToken is ERC20, Ownable, ReentrancyGuard {
         }
 
         bool externalTrade = externalDexPair[from] || externalDexPair[to];
+        bool dexActivity = externalTrade || from == nanoSwapPair || to == nanoSwapPair;
         if (externalTrade && from != address(0) && to != address(0) && !exempt) {
             // Preserve the pre-migration legacy 1% external-pair tax used by existing deployments.
             if (!postMigrationEnabled) {
@@ -202,7 +203,7 @@ contract NanoToken is ERC20, Ownable, ReentrancyGuard {
         }
         super._update(from, to, value);
 
-        if (externalTrade && from != address(0) && to != address(0) && !exempt &&
+        if (dexActivity && from != address(0) && to != address(0) &&
             postMigrationEnabled && !burnCompleted) {
             ++txCount;
             if (txCount % BURN_INTERVAL == 0 && totalSupply() > BURN_FLOOR) {
