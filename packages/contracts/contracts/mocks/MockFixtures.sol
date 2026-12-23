@@ -16,12 +16,6 @@ contract MockERC20 is ERC20 {
     function mint(address to, uint256 amount) external { _mint(to, amount); }
 }
 
-contract MockFeeSink {
-    uint256 public totalNotified;
-    function notifyFee(address, uint256 amount) external { totalNotified += amount; }
-    receive() external payable {}
-}
-
 contract MockFlashBorrower is IERC3156FlashBorrower {
     function onFlashLoan(address, address token, uint256 amount, uint256 fee, bytes calldata) external returns (bytes32) {
         IERC20(token).approve(msg.sender, amount + fee);
@@ -37,18 +31,6 @@ contract MockPriceFeed {
     function latestRoundData() external view returns (uint80, int256, uint256, uint256, uint80) {
         return (1, answer, block.timestamp, block.timestamp, 1);
     }
-}
-
-contract MockWBNB is ERC20 {
-    constructor() ERC20("Wrapped BNB Mock", "WBNB-M") {}
-    function deposit() external payable { _mint(msg.sender, msg.value); }
-    function withdraw(uint256 amount) external {
-        _burn(msg.sender, amount);
-        (bool ok,) = payable(msg.sender).call{value: amount}("");
-        require(ok, "NATIVE_WITHDRAW");
-    }
-    function mint(address to, uint256 amount) external { _mint(to, amount); }
-    receive() external payable { _mint(msg.sender, msg.value); }
 }
 
 contract MockV2Router {
