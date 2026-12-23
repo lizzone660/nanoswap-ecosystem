@@ -80,8 +80,8 @@ describe("NanoSwap Milestone 2",function(){
   const tr=await deployMock("NanoTreasurySplitter",admin.address,await n.getAddress(),await usdt.getAddress());
   const w=await deployMock("MockWBNB"),routers=[],adapters=[];await w.deposit({value:E("1000")});
   for(let i=0;i<3;i++){const r=await deployMock("MockV2Router");await n.transfer(await r.getAddress(),E("100000"));await w.transfer(await r.getAddress(),E("100"));routers.push(r);const a=await deployMock("TriDexRouterAdapter",await r.getAddress(),await n.getAddress(),await w.getAddress(),await tr.getAddress(),false);adapters.push(a);}
-  await tr.configureAdapters(await adapters[0].getAddress(),await adapters[1].getAddress(),await adapters[2].getAddress());await usdt.transfer(await tr.getAddress(),E("100"));
-  await tr.distributeTreasury();expect(await usdt.balanceOf(admin.address)).eq(E("50"));
+  await tr.configureAdapters(await adapters[0].getAddress(),await adapters[1].getAddress(),await adapters[2].getAddress());const vault=await deployMock("MockLiquidityAdapter",await n.getAddress());await tr.setMMVault(await vault.getAddress());await usdt.transfer(await tr.getAddress(),E("100"));
+  await tr.distributeTreasury();expect(await usdt.balanceOf(admin.address)).eq(E("45"));expect(await usdt.balanceOf(await vault.getAddress())).eq(E("10"));
   for(const r of routers)expect(await r.balanceOf(DEAD)).gt(0);
   expect(await routers[0].balanceOf(DEAD)).eq(await routers[1].balanceOf(DEAD));expect(await routers[1].balanceOf(DEAD)).eq(await routers[2].balanceOf(DEAD));
   expect(await usdt.balanceOf(await tr.getAddress())).eq(0);

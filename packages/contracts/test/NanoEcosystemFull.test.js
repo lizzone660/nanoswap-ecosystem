@@ -1,7 +1,7 @@
 const {expect}=require("chai");
 const {ethers}=require("hardhat");
 const E=ethers.parseEther;
-describe("NanoEcosystemFull Ã¢ÂÂ Batch A/B integration",function(){
+describe("NanoEcosystemFull ÃÂ¢ÃÂÃÂ Batch A/B integration",function(){
  let owner,alice,bob,treasury,nano,wbnb,feed,factory,router,hub,arena,smart,mm;
  async function deploy(name,...args){const F=await ethers.getContractFactory(name);const c=await F.deploy(...args);await c.waitForDeployment();return c;}
  beforeEach(async function(){
@@ -39,7 +39,7 @@ describe("NanoEcosystemFull Ã¢ÂÂ Batch A/B integration",function(){
   await hub.connect(alice).claimCashback();expect(await nano.balanceOf(alice.address)).to.be.gt(before);
   const usdt=await deploy("MockERC20","USDT","USDT",18),usdc=await deploy("MockERC20","USDC","USDC",18);
   await factory.setStablecoin(await usdt.getAddress(),true);await factory.setStablecoin(await usdc.getAddress(),true);
-  await factory.setStablecoin(await usdt.getAddress(),true);await factory.setStablecoin(await usdc.getAddress(),true);await router.addLiquidity(await usdt.getAddress(),await usdc.getAddress(),E("100"),E("100"),owner.address);const stablePair=await factory.getPair(await usdt.getAddress(),await usdc.getAddress());
+  await factory.setStablecoin(await usdt.getAddress(),true);await factory.setStablecoin(await usdc.getAddress(),true);await usdt.approve(await router.getAddress(),E("100"));await usdc.approve(await router.getAddress(),E("100"));await router.addLiquidity(await usdt.getAddress(),await usdc.getAddress(),E("100"),E("100"),owner.address);const stablePair=await factory.getPair(await usdt.getAddress(),await usdc.getAddress());
   expect(await (await ethers.getContractAt("NanoDexPair",stablePair)).swapFeeBps()).eq(0);await usdt.transfer(alice.address,E("1"));await usdt.connect(alice).approve(await hub.getAddress(),E("1"));await expect(hub.connect(alice).rebateSwap(E("1"),1,[await usdt.getAddress(),await usdc.getAddress()],(await ethers.provider.getBlock("latest")).timestamp+120)).revertedWith("NO_FEE_BEARING_VOLUME");
  });
  it("charges early unstaking and mints the USD-priced ERC721 VIP pass",async function(){
