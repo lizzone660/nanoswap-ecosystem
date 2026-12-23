@@ -5,7 +5,7 @@ import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import "@openzeppelin/contracts/utils/math/Math.sol";
-interface INanoLaunchpadBatch { function createToken(string calldata,string calldata,uint256,uint16,uint16,uint16) external payable returns(address,address); function priceFeed() external view returns(address); }
+interface INanoLaunchpadBatch { function createTokenFor(address,string calldata,string calldata,uint256,uint16,uint16,uint16) external payable returns(address,address); function priceFeed() external view returns(address); }
 interface INanoCurveBuy { function buyFor(address,uint256) external payable; }
 interface IOwnableToken { function owner() external view returns(address); function renounceOwnership() external; }
 interface ICreatorPriceFeed { function latestRoundData() external view returns(uint80,int256,uint256,uint256,uint80); function decimals() external view returns(uint8); }
@@ -30,7 +30,7 @@ contract NanoCreatorSuite is Ownable,ReentrancyGuard {
  function launchBundledToken(string calldata n,string calldata s,uint256 supply,uint16 buyTax,uint16 sellTax,uint16 maxWalletBps,address[] calldata wallets,uint256[] calldata buys,uint256 minTokens) external payable nonReentrant returns(address token,address curve){
  require(wallets.length>0&&wallets.length<=5&&wallets.length==buys.length,"WALLETS");uint256 fee=_collect(launchFeeUsdE8);uint256 total;
  for(uint256 i;i<buys.length;i++){require(wallets[i]!=address(0),"WALLET");total+=buys[i];}
- require(msg.value-fee>=total,"VALUE");(token,curve)=launchpad.createToken{value:msg.value-fee-total}(n,s,supply,buyTax,sellTax,maxWalletBps);
+ require(msg.value-fee>=total,"VALUE");(token,curve)=launchpad.createTokenFor{value:msg.value-fee-total}(msg.sender,n,s,supply,buyTax,sellTax,maxWalletBps);
  for(uint256 i;i<wallets.length;i++)if(buys[i]>0)INanoCurveBuy(curve).buyFor{value:buys[i]}(wallets[i],minTokens);
  emit TokenBundled(msg.sender,token,curve,wallets.length);
  }
