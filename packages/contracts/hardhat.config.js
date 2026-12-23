@@ -3,7 +3,7 @@ require("dotenv").config();
 const key=process.env.PRIVATE_KEY||"";
 const accounts=key?[key]:[];
 module.exports={
- solidity:{version:"0.8.26",settings:{optimizer:{enabled:true,runs:200},viaIR:true}},
+ solidity:{version:"0.8.26",settings:{optimizer:{enabled:true,runs:200},viaIR:true,evmVersion:"cancun"}},
  networks:{
   hardhat:{chainId:31337},
   bscTestnet:{url:process.env.BSC_TESTNET_RPC_URL||"https://data-seed-prebsc-1-s1.binance.org:8545",chainId:97,accounts},
