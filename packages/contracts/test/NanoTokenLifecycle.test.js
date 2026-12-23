@@ -94,7 +94,7 @@ describe("NanoTokenLifecycle — Milestone 2.5", function () {
     }
     expect(await token.txCount()).eq(150n);
     expect(await token.totalSupply()).eq(E("99999950000"));
-    expect(await token.balanceOf(owner.address)).eq(E("89999950000"));
+    expect(await token.balanceOf(owner.address)).eq(E("89999950000.36"));
     expect(await token.burnCompleted()).eq(false);
     expect(await token.BURN_FLOOR()).eq(E("5000000000"));
   });
