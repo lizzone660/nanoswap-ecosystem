@@ -1,2 +1,26 @@
-# nanoswap-ecosystem
-NanoSwap ($NANO) - Ultra-Low Fee Tri-DEX, ERC-3156 Flash Loan Hub &amp; Bonding Curve Launchpad on BNB Smart Chain
+# NanoSwap ($NANO) Ecosystem
+
+Monorepo for the NanoSwap BNB Smart Chain ecosystem.
+
+## Workspace layout
+
+- `packages/contracts/` — Hardhat, Solidity contracts, tests, deployment scripts and vendored-source notices.
+- `packages/frontend/` — React, TypeScript, Tailwind, Wagmi and Viem application.
+- `packages/bots/` — Python monitoring and test automation; no production trading enabled by default.
+- `.github/workflows/` — CI and manually gated BSC deployment/verification.
+
+## Security status
+
+**Research/scaffold only. Not audited and not production-ready.** No mainnet deployment or live trading should occur until contracts, tokenomics, fee accounting, external DEX integrations, access controls and migration flows have been independently reviewed and tested.
+
+## Important design constraints
+
+- Solidity 0.8.20+ is not bytecode-compatible with upstream Uniswap V2's Solidity 0.5.16 contracts. Any port is a new implementation; recompute the pair creation-code hash from exact compiler settings and artifacts.
+- Treasury conversion requires explicit price-oracle, slippage, deadline and liquidity checks. USD thresholds cannot safely be inferred from a hard-coded BNB price.
+- ERC-3156 requires callback validation and repayment checks.
+- Transfer-tax ERC-20 behavior can break router/pair assumptions and needs buy, sell, transfer and exemption tests.
+- Atomic tri-DEX migration can revert if any destination DEX is unavailable or underfunded; staged migration may be safer.
+
+## Licensing
+
+Retain upstream notices and license texts. Review compatibility before combining or redistributing code.
