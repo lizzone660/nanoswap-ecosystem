@@ -1,16 +1,17 @@
 name: NanoSwap CI and BSC deployment
 on:
   push:
-    branches: [main]
+    branches: [main, feat/milestone-2.5-and-3]
   pull_request:
     branches: [main]
   workflow_dispatch:
     inputs:
       network:
-        description: BSC deployment target
+        description: BSC deployment target, or ci for validation only
         required: true
         type: choice
-        options: [bscTestnet, bscMainnet]
+        options: [ci, bscTestnet, bscMainnet]
+        default: ci
 permissions:
   contents: read
 jobs:
@@ -41,32 +42,27 @@ jobs:
           const failures = [];
           function walk(dir) {
             if (!fs.existsSync(dir)) return;
-            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-              const full = path.join(dir, entry.name);
-              if (entry.isDirectory()) walk(full);
-              else if (entry.isFile() && entry.name.endsWith('.json') && !entry.name.endsWith('.dbg.json')) {
-                const artifact = JSON.parse(fs.readFileSync(full, 'utf8'));
-                if (typeof artifact.deployedBytecode === 'string' && artifact.deployedBytecode.startsWith('0x')) {
-                  const bytes = (artifact.deployedBytecode.length - 2) / 2;
-                  if (bytes > 0) {
-                    console.log(`${artifact.contractName || entry.name}: ${bytes} bytes`);
-                    if (bytes >= limit) failures.push(`${artifact.contractName || entry.name}: ${bytes} bytes (limit ${limit})`);
-                  }
+            for (const e of fs.readdirSync(dir, {withFileTypes:true})) {
+              const full = path.join(dir,e.name);
+              if(e.isDirectory()) walk(full);
+              else if(e.isFile() && e.name.endsWith('.json') && !e.name.endsWith('.dbg.json')) {
+                const a=JSON.parse(fs.readFileSync(full,'utf8'));
+                if(typeof a.deployedBytecode==='string' && a.deployedBytecode.startsWith('0x')) {
+                  const n=(a.deployedBytecode.length-2)/2;
+                  if(n>0 && n>=limit) failures.push((a.contractName||e.name)+': '+n+' bytes');
                 }
               }
             }
           }
           walk(root);
-          if (failures.length) {
-            console.error('EIP-170 violations:\n' + failures.join('\n'));
-            process.exit(1);
-          }
+          if(failures.length){console.error('EIP-170 violations:\n'+failures.join('\n'));process.exit(1);}
+          console.log('EIP-170 check passed (< '+limit+' bytes for every deployed contract).');
           NODE
       - run: pnpm exec hardhat run scripts/computeInitHash.js
       - run: pnpm exec hardhat compile
       - run: pnpm exec hardhat test
   deploy:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.network != 'ci'
     needs: test
     runs-on: ubuntu-latest
     environment: ${{ inputs.network }}
