@@ -1,7 +1,7 @@
 const {expect}=require("chai");
 const {ethers}=require("hardhat");
 const E=ethers.parseEther;
-describe("NanoEcosystemFull — Batch A/B integration",function(){
+describe("NanoEcosystemFull â Batch A/B integration",function(){
  let owner,alice,bob,treasury,nano,wbnb,feed,factory,router,hub,arena,smart,mm;
  async function deploy(name,...args){const F=await ethers.getContractFactory(name);const c=await F.deploy(...args);await c.waitForDeployment();return c;}
  beforeEach(async function(){
@@ -27,8 +27,8 @@ describe("NanoEcosystemFull — Batch A/B integration",function(){
   expect(await c.balanceOf(alice.address)).to.be.gt(before);
  });
  it("records only fee-bearing BNB-equivalent volume and pays a 20% rebate after the hourly bucket closes",async function(){
-  const pair=await factory.createPair(await wbnb.getAddress(),await nano.getAddress());
-  const p=await ethers.getContractAt("NanoDexPair",pair);
+  await factory.createPair(await wbnb.getAddress(),await nano.getAddress());
+  const pair=await factory.getPair(await wbnb.getAddress(),await nano.getAddress());const p=await ethers.getContractAt("NanoDexPair",pair);
   await wbnb.deposit({value:E("1000")});await wbnb.transfer(pair,E("1000"));await nano.transfer(pair,E("1000000"));await p.mint(owner.address);
   await nano.transfer(await hub.getAddress(),E("1000000"));
   await wbnb.connect(alice).deposit({value:E("43")});await wbnb.connect(alice).approve(await hub.getAddress(),E("43"));
@@ -39,8 +39,8 @@ describe("NanoEcosystemFull — Batch A/B integration",function(){
   await hub.connect(alice).claimCashback();expect(await nano.balanceOf(alice.address)).to.be.gt(before);
   const usdt=await deploy("MockERC20","USDT","USDT",18),usdc=await deploy("MockERC20","USDC","USDC",18);
   await factory.setStablecoin(await usdt.getAddress(),true);await factory.setStablecoin(await usdc.getAddress(),true);
-  const stablePair=await factory.createPair(await usdt.getAddress(),await usdc.getAddress());
-  expect(await (await ethers.getContractAt("NanoDexPair",stablePair)).swapFeeBps()).eq(0);
+  await factory.setStablecoin(await usdt.getAddress(),true);await factory.setStablecoin(await usdc.getAddress(),true);await router.addLiquidity(await usdt.getAddress(),await usdc.getAddress(),E("100"),E("100"),owner.address);const stablePair=await factory.getPair(await usdt.getAddress(),await usdc.getAddress());
+  expect(await (await ethers.getContractAt("NanoDexPair",stablePair)).swapFeeBps()).eq(0);await usdt.transfer(alice.address,E("1"));await usdt.connect(alice).approve(await hub.getAddress(),E("1"));await expect(hub.connect(alice).rebateSwap(E("1"),1,[await usdt.getAddress(),await usdc.getAddress()],(await ethers.provider.getBlock("latest")).timestamp+120)).revertedWith("NO_FEE_BEARING_VOLUME");
  });
  it("charges early unstaking and mints the USD-priced ERC721 VIP pass",async function(){
   await nano.transfer(alice.address,E("100"));await nano.connect(alice).approve(await arena.getAddress(),E("100"));await arena.connect(alice).stakeNano(E("100"));await arena.connect(alice).unstakeNano(E("100"));
@@ -60,7 +60,7 @@ describe("NanoEcosystemFull — Batch A/B integration",function(){
   await smart.connect(alice).cancelTrailingStop(1);expect(await nano.balanceOf(alice.address)).eq(E("10"));
  });
  it("exempts the MM vault from NanoSwap pair fees while retaining ordinary trader fees",async function(){
-  const pair=await factory.createPair(await nano.getAddress(),await wbnb.getAddress());await factory.setPairFeeExempt(pair,await mm.getAddress(),true);
-  const p=await ethers.getContractAt("NanoDexPair",pair);expect(await p.feeExempt(await mm.getAddress())).eq(true);expect(await p.feeExempt(alice.address)).eq(false);
+  await factory.createPair(await nano.getAddress(),await wbnb.getAddress());const pair=await factory.getPair(await nano.getAddress(),await wbnb.getAddress());await factory.setPairFeeExempt(pair,await mm.getAddress(),true);await nano.approve(await router.getAddress(),E("1000000"));await wbnb.deposit({value:E("1000")});await wbnb.approve(await router.getAddress(),E("1000"));await router.addLiquidity(await nano.getAddress(),await wbnb.getAddress(),E("1000000"),E("1000"),owner.address);await wbnb.transfer(await mm.getAddress(),E("1"));const deadline=(await ethers.provider.getBlock("latest")).timestamp+120;const out=await mm.rebalanceSwap(await router.getAddress(),await wbnb.getAddress(),await nano.getAddress(),E("1"),1,deadline);
+  const p=await ethers.getContractAt("NanoDexPair",pair);expect(await p.feeExempt(await mm.getAddress())).eq(true);expect(await p.feeExempt(alice.address)).eq(false);expect(out).to.be.gt(0);
  });
 });
