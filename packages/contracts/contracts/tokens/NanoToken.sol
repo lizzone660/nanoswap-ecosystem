@@ -1,55 +1,211 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.20;
+
 import "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import "@openzeppelin/contracts/access/Ownable.sol";
-contract NanoToken is ERC20, Ownable {
-    uint256 public constant EXTERNAL_TAX_BPS=100;
+import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import "@openzeppelin/contracts/utils/math/Math.sol";
+
+interface INanoLiquidityExecutor {
+    function swapBackAndBurnLP(address token, address pair, uint256 amount, address lpRecipient, uint16 maxImpactBps) external returns (uint256 lpBurned);
+}
+interface INanoTaxPair {
+    function token0() external view returns (address);
+    function token1() external view returns (address);
+    function getReserves() external view returns (uint112, uint112, uint32);
+}
+
+contract NanoToken is ERC20, Ownable, ReentrancyGuard {
+    using SafeERC20 for IERC20;
+
+    uint256 public constant INITIAL_SUPPLY = 1_000_000_000 ether;
+    uint256 public constant DEVELOPER_ALLOCATION = 100_000_000 ether;
+    uint256 public constant MIGRATION_ALLOCATION = 900_000_000 ether;
+    uint256 public constant BURN_FLOOR = 500_000_000 ether;
+    uint256 public constant MAX_TX = INITIAL_SUPPLY / 100;
+    uint256 public constant MAX_WALLET = INITIAL_SUPPLY * 2 / 100;
+    uint256 public constant LIMIT_DURATION = 24 hours;
+    uint256 public constant BPS = 10_000;
+    address public constant DEAD = 0x000000000000000000000000000000000000dEaD;
+
+    address public developerWallet;
     address public treasury;
-    mapping(address=>bool) public excludeFromTax;
-    mapping(address=>bool) public externalDexPair;
-    event TaxExemption(address indexed account,bool excluded);
-    event ExternalPairSet(address indexed pair,bool enabled);
-    constructor(address sink,uint256 supply) ERC20("NanoSwap","NANO") Ownable(msg.sender) {
-        require(sink!=address(0),"SINK"); treasury=sink;
-        excludeFromTax[msg.sender]=true; excludeFromTax[sink]=true; _mint(msg.sender,supply);
+    address public migrationController;
+    address public nanoSwapPair;
+    address public autoLiquidityExecutor;
+    bool public tradingLaunched;
+    uint256 public tradingLaunchedAt;
+    bool public postMigrationEnabled;
+    bool public burnPhaseActive;
+
+    mapping(address => bool) public taxExempt;
+    mapping(address => bool) public protocolContracts;
+    mapping(address => bool) public cexWallets;
+    mapping(address => bool) public externalDexPair;
+
+    event MigrationControllerSet(address indexed controller, uint256 reserveTransferred);
+    event TradingLaunched(uint256 timestamp);
+    event PostMigrationEnabled();
+    event BurnPhaseChanged(bool active, uint256 totalSupply);
+    event ExternalDexPairSet(address indexed pair, bool enabled);
+    event AutoLiquidityExecutorSet(address indexed executor);
+    event SwapbackProcessed(address indexed pair, uint256 tokenAmount, uint256 lpBurned);
+
+    // The legacy second argument is retained for deployment-script compatibility; supply is fixed.
+    constructor(address sink, uint256) ERC20("NanoSwap", "NANO") Ownable(msg.sender) {
+        require(sink != address(0), "SINK");
+        developerWallet = msg.sender;
+        treasury = sink;
+        taxExempt[msg.sender] = true;
+        taxExempt[sink] = true;
+        protocolContracts[msg.sender] = true;
+        protocolContracts[sink] = true;
+        _mint(msg.sender, DEVELOPER_ALLOCATION);
+        _mint(address(this), MIGRATION_ALLOCATION);
     }
+
+    function setMigrationController(address controller) external onlyOwner {
+        require(migrationController == address(0) && controller != address(0), "CONTROLLER_SET");
+        migrationController = controller;
+        protocolContracts[controller] = true;
+        taxExempt[controller] = true;
+        IERC20(address(this)).safeTransfer(controller, MIGRATION_ALLOCATION);
+        emit MigrationControllerSet(controller, MIGRATION_ALLOCATION);
+    }
+
     function setTreasury(address sink) external onlyOwner {
-        require(sink!=address(0),"SINK");
-        excludeFromTax[treasury]=false; treasury=sink; excludeFromTax[sink]=true;
-        emit TaxExemption(sink,true);
+        require(sink != address(0), "SINK");
+        treasury = sink;
+        protocolContracts[sink] = true;
+        taxExempt[sink] = true;
     }
-    function setTaxExempt(address account,bool value) external onlyOwner {
-        require(account!=address(0),"ACCOUNT");
-        require(value || (account!=owner() && account!=treasury),"CORE_EXEMPTION_REQUIRED");
-        excludeFromTax[account]=value; emit TaxExemption(account,value);
+
+    function setTaxExempt(address account, bool value) external onlyOwner {
+        require(account != address(0), "ACCOUNT");
+        taxExempt[account] = value;
     }
-    function setTaxExemptBatch(address[] calldata accounts,bool value) external onlyOwner {
-        for(uint256 i;i<accounts.length;i++) {
-            require(accounts[i]!=address(0),"ACCOUNT");
-            require(value || (accounts[i]!=owner() && accounts[i]!=treasury),"CORE_EXEMPTION_REQUIRED");
-            excludeFromTax[accounts[i]]=value; emit TaxExemption(accounts[i],value);
+
+    function setTaxExemptBatch(address[] calldata accounts, bool value) external onlyOwner {
+        for (uint256 i; i < accounts.length; ++i) {
+            require(accounts[i] != address(0), "ACCOUNT");
+            taxExempt[accounts[i]] = value;
         }
     }
-    // Only the two owner-verified PancakeSwap/Biswap pair addresses should be enabled here.
-    function setExternalDexPair(address pair,bool value) external onlyOwner {
-        require(pair!=address(0),"PAIR"); externalDexPair[pair]=value; emit ExternalPairSet(pair,value);
+
+    function setExternalDexPair(address pair, bool enabled) external onlyOwner {
+        require(pair != address(0), "PAIR");
+        externalDexPair[pair] = enabled;
+        emit ExternalDexPairSet(pair, enabled);
     }
-    function setExternalDexPairs(address pancakePair,address biswapPair) external onlyOwner {
-        require(pancakePair!=address(0)&&biswapPair!=address(0)&&pancakePair!=biswapPair,"PAIRS");
-        externalDexPair[pancakePair]=true; externalDexPair[biswapPair]=true;
-        emit ExternalPairSet(pancakePair,true); emit ExternalPairSet(biswapPair,true);
+
+    function setNanoSwapPair(address pair) external onlyOwner {
+        require(pair != address(0), "PAIR");
+        nanoSwapPair = pair;
+        protocolContracts[pair] = true;
+        taxExempt[pair] = true;
     }
-    function _transferOwnership(address newOwner) internal override {
-        super._transferOwnership(newOwner);
-        if(newOwner!=address(0)) { excludeFromTax[newOwner]=true; emit TaxExemption(newOwner,true); }
+
+    function setProtocolContract(address account, bool enabled) external onlyOwner {
+        require(account != address(0), "ACCOUNT");
+        protocolContracts[account] = enabled;
+        taxExempt[account] = enabled;
     }
-    function _update(address from,address to,uint256 value) internal override {
-        bool pairTransfer=externalDexPair[from] || externalDexPair[to];
-        bool taxed=pairTransfer && from!=address(0) && to!=address(0) && !excludeFromTax[from] && !excludeFromTax[to];
-        if(taxed) {
-            uint256 tax=value*EXTERNAL_TAX_BPS/10_000;
-            if(tax!=0) super._update(from,treasury,tax);
-            super._update(from,to,value-tax);
-        } else super._update(from,to,value);
+
+    function setCexWallet(address account, bool enabled) external onlyOwner {
+        require(account != address(0), "ACCOUNT");
+        cexWallets[account] = enabled;
+        taxExempt[account] = enabled;
+    }
+
+    function setTradingLaunched() external onlyOwner {
+        require(!tradingLaunched, "ALREADY_LAUNCHED");
+        tradingLaunched = true;
+        tradingLaunchedAt = block.timestamp;
+        emit TradingLaunched(block.timestamp);
+    }
+
+    function enablePostMigration() external {
+        require(msg.sender == migrationController && migrationController != address(0), "CONTROLLER_ONLY");
+        require(!postMigrationEnabled, "ALREADY_MIGRATED");
+        postMigrationEnabled = true;
+        emit PostMigrationEnabled();
+    }
+
+    function setBurnPhaseActive(bool active) external {
+        require(msg.sender == migrationController && migrationController != address(0), "CONTROLLER_ONLY");
+        require(!active || postMigrationEnabled, "NOT_MIGRATED");
+        burnPhaseActive = active && totalSupply() > BURN_FLOOR;
+        emit BurnPhaseChanged(burnPhaseActive, totalSupply());
+    }
+
+    function setAutoLiquidityExecutor(address executor) external onlyOwner {
+        require(executor != address(0) && executor.code.length > 0, "EXECUTOR");
+        autoLiquidityExecutor = executor;
+        emit AutoLiquidityExecutorSet(executor);
+    }
+
+    // Permissionless execution; every individual swapback is capped at 0.25% of the token-side reserve.
+    function processAutoLiquidity(address pair, uint256 amount) external nonReentrant returns (uint256 lpBurned) {
+        require(autoLiquidityExecutor != address(0) && pair != address(0) && amount > 0, "SWAPBACK_ARGS");
+        INanoTaxPair p = INanoTaxPair(pair);
+        address t0 = p.token0();
+        require(t0 == address(this) || p.token1() == address(this), "NOT_NANO_PAIR");
+        (uint112 r0, uint112 r1,) = p.getReserves();
+        uint256 reserve = t0 == address(this) ? uint256(r0) : uint256(r1);
+        require(amount <= Math.mulDiv(reserve, 25, BPS), "SWAPBACK_IMPACT");
+        IERC20(address(this)).forceApprove(autoLiquidityExecutor, amount);
+        lpBurned = INanoLiquidityExecutor(autoLiquidityExecutor).swapBackAndBurnLP(address(this), pair, amount, DEAD, 25);
+        IERC20(address(this)).forceApprove(autoLiquidityExecutor, 0);
+        require(lpBurned > 0, "LP_NOT_BURNED");
+        emit SwapbackProcessed(pair, amount, lpBurned);
+    }
+
+    function _isExempt(address account) private view returns (bool) {
+        return account == address(0) || account == developerWallet || account == migrationController ||
+            taxExempt[account] || protocolContracts[account] || cexWallets[account] || account == nanoSwapPair;
+    }
+
+    function _update(address from, address to, uint256 value) internal override {
+        bool exempt = _isExempt(from) || _isExempt(to);
+        if (tradingLaunched && block.timestamp < tradingLaunchedAt + LIMIT_DURATION && from != address(0) && to != address(0) && !exempt) {
+            require(value <= MAX_TX, "MAX_TX");
+            if (to.code.length == 0) require(balanceOf(to) + value <= MAX_WALLET, "MAX_WALLET");
+        }
+
+        bool externalTrade = externalDexPair[from] || externalDexPair[to];
+        if (externalTrade && from != address(0) && to != address(0) && !exempt) {
+            // Preserve the pre-migration legacy 1% external-pair tax used by existing deployments.
+            if (!postMigrationEnabled) {
+                uint256 legacyTax = Math.mulDiv(value, 100, BPS);
+                if (legacyTax > 0) super._update(from, treasury, legacyTax);
+                value -= legacyTax;
+            } else {
+                uint256 baseBps = externalDexPair[from] ? 50 : 40;
+                uint256 baseTax = Math.mulDiv(value, baseBps, BPS);
+                uint256 protocolTax = Math.mulDiv(value, 100, BPS);
+                uint256 developerPart = Math.mulDiv(baseTax, 60, 100);
+                uint256 liquidityPart = baseTax - developerPart;
+                uint256 burnAmount;
+                if (burnPhaseActive) {
+                    uint256 remainingAboveFloor = totalSupply() > BURN_FLOOR ? totalSupply() - BURN_FLOOR : 0;
+                    uint256 rawBurn = value / 100;
+                    burnAmount = remainingAboveFloor < rawBurn ? remainingAboveFloor : rawBurn;
+                }
+                uint256 deductions = baseTax + protocolTax + burnAmount;
+                require(deductions <= value, "TAX_EXCEEDS_TRANSFER");
+                if (developerPart > 0) super._update(from, developerWallet, developerPart);
+                if (liquidityPart > 0) super._update(from, address(this), liquidityPart);
+                if (protocolTax > 0) super._update(from, treasury, protocolTax);
+                if (burnAmount > 0) super._update(from, address(0), burnAmount);
+                value -= deductions;
+                if (burnPhaseActive && totalSupply() == BURN_FLOOR) {
+                    burnPhaseActive = false;
+                    emit BurnPhaseChanged(false, BURN_FLOOR);
+                }
+            }
+        }
+        super._update(from, to, value);
     }
 }
