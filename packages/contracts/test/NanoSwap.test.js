@@ -75,7 +75,7 @@ describe("NanoSwap Milestone 2",function(){
   await f.createPair(await w.getAddress(),await u.getAddress());const pair=await ethers.getContractAt("NanoDexPair",await f.getPair(await w.getAddress(),await u.getAddress()));await w.deposit({value:E("1")});await w.transfer(await pair.getAddress(),E("1"));await u.transfer(await pair.getAddress(),E("2000"));await pair.mint(owner.address);
   await tr.configureValuation(await r.getAddress(),await w.getAddress(),100);await owner.sendTransaction({to:await tr.getAddress(),value:E("0.1")});const quote=await r.getAmountsOut(E("0.1"),[await w.getAddress(),await u.getAddress()]);expect(await tr.bnbValueUsdt()).eq(quote[1]);
  });
- it("distributes treasury 50/25/12.5/12.5 through concrete adapters and burns LP",async()=>{
+ it("distributes treasury 45/45/10 through concrete adapters and burns LP",async()=>{
   const usdt=await deployMock("MockERC20","USDT","USDT",18),n=await deployMock("NanoToken",treasurySigner.address,E("1000000"));
   const tr=await deployMock("NanoTreasurySplitter",admin.address,await n.getAddress(),await usdt.getAddress());
   const w=await deployMock("MockWBNB"),routers=[],adapters=[];await w.deposit({value:E("1000")});
@@ -83,7 +83,7 @@ describe("NanoSwap Milestone 2",function(){
   await tr.configureAdapters(await adapters[0].getAddress(),await adapters[1].getAddress(),await adapters[2].getAddress());await usdt.transfer(await tr.getAddress(),E("100"));
   await tr.distributeTreasury();expect(await usdt.balanceOf(admin.address)).eq(E("50"));
   for(const r of routers)expect(await r.balanceOf(DEAD)).gt(0);
-  expect(await routers[0].balanceOf(DEAD)).eq((await routers[1].balanceOf(DEAD))*2n);expect(await routers[1].balanceOf(DEAD)).eq(await routers[2].balanceOf(DEAD));
+  expect(await routers[0].balanceOf(DEAD)).eq(await routers[1].balanceOf(DEAD));expect(await routers[1].balanceOf(DEAD)).eq(await routers[2].balanceOf(DEAD));
   expect(await usdt.balanceOf(await tr.getAddress())).eq(0);
  });
 });
