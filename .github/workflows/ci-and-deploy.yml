@@ -21,16 +21,47 @@ jobs:
         working-directory: packages/contracts
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
       - uses: actions/setup-node@v4
         with:
           node-version: 20
           cache: pnpm
           cache-dependency-path: packages/contracts/pnpm-lock.yaml
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 9
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec hardhat compile
+      - name: Enforce EIP-170 deployed bytecode limit
+        run: |
+          node <<'NODE'
+          const fs = require('fs');
+          const path = require('path');
+          const root = path.join(process.cwd(), 'artifacts', 'contracts');
+          const limit = 24576;
+          const failures = [];
+          function walk(dir) {
+            if (!fs.existsSync(dir)) return;
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+              const full = path.join(dir, entry.name);
+              if (entry.isDirectory()) walk(full);
+              else if (entry.isFile() && entry.name.endsWith('.json') && !entry.name.endsWith('.dbg.json')) {
+                const artifact = JSON.parse(fs.readFileSync(full, 'utf8'));
+                if (typeof artifact.deployedBytecode === 'string' && artifact.deployedBytecode.startsWith('0x')) {
+                  const bytes = (artifact.deployedBytecode.length - 2) / 2;
+                  if (bytes > 0) {
+                    console.log(`${artifact.contractName || entry.name}: ${bytes} bytes`);
+                    if (bytes >= limit) failures.push(`${artifact.contractName || entry.name}: ${bytes} bytes (limit ${limit})`);
+                  }
+                }
+              }
+            }
+          }
+          walk(root);
+          if (failures.length) {
+            console.error('EIP-170 violations:\n' + failures.join('\n'));
+            process.exit(1);
+          }
+          NODE
       - run: pnpm exec hardhat run scripts/computeInitHash.js
       - run: pnpm exec hardhat compile
       - run: pnpm exec hardhat test
@@ -44,14 +75,14 @@ jobs:
         working-directory: packages/contracts
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
       - uses: actions/setup-node@v4
         with:
           node-version: 20
           cache: pnpm
           cache-dependency-path: packages/contracts/pnpm-lock.yaml
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 9
       - run: pnpm install --frozen-lockfile
       - name: Deploy and verify contracts
         env:
