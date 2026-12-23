@@ -1,7 +1,7 @@
 const {expect}=require("chai");
 const {ethers}=require("hardhat");
 const E=ethers.parseEther;
-describe("NanoEcosystemFull ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ Batch A/B integration",function(){
+describe("NanoEcosystemFull ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ Batch A/B integration",function(){
  let owner,alice,bob,treasury,nano,wbnb,feed,factory,router,hub,arena,smart,mm,sink;
  async function deploy(name,...args){const F=await ethers.getContractFactory(name);const c=await F.deploy(...args);await c.waitForDeployment();return c;}
  beforeEach(async function(){
@@ -87,6 +87,10 @@ describe("NanoEcosystemFull ÃÂÃÂÃÂÃÂÃÂÃÂÃ
   const expected=await smart.executeTrailingStop.staticCall(1,1);await smart.executeTrailingStop(1,1);expect(expected).to.be.gt(0);expect(await wbnb.balanceOf(alice.address)).to.be.gt(0);
  });
  it("prevents Hongbao replay after a successful swap-participation claim",async function(){
+  await factory.createPair(await wbnb.getAddress(),await nano.getAddress());const pair=await factory.getPair(await wbnb.getAddress(),await nano.getAddress());const p=await ethers.getContractAt("NanoDexPair",pair);
+  await wbnb.deposit({value:E("100")});await wbnb.transfer(pair,E("100"));await nano.transfer(pair,E("10000"));await p.mint(owner.address);
+  await wbnb.connect(alice).deposit({value:E("1")});await wbnb.connect(alice).approve(await hub.getAddress(),E("1"));
+  await hub.connect(alice).rebateSwap(E("0.1"),1,[await wbnb.getAddress(),await nano.getAddress()],(await ethers.provider.getBlock("latest")).timestamp+120);
   const now=(await ethers.provider.getBlock("latest")).timestamp,amount=E("0.1"),fee=E("1")/600n;
   await hub.connect(alice).createEnvelope(true,amount,1,now+3600,{value:amount+fee});await hub.connect(alice).claimEnvelope(1);expect(await hub.hasClaimed(1,alice.address)).eq(true);
   await expect(hub.connect(alice).claimEnvelope(1)).revertedWith("CLAIM");
