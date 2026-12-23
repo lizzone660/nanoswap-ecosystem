@@ -21,7 +21,7 @@ interface INanoWrappedNative is IERC20 {
 interface INanoMigrationRouter {
     function factory() external view returns (address);
     function getAmountsOut(uint256 amountIn, address[] calldata path) external view returns (uint256[] memory amounts);
-    function swapExactTokensForTokens(uint256 amountIn, uint256 minOut, address[] calldata path, address to, uint256 deadline) external returns (uint256[] memory amounts);
+    function swapExactTokensForTokens(uint256 amountIn, uint256 minOut, address[] calldata path, address to, uint256 deadline) external returns (uint256 amountOut);
 }
 interface INanoMigrationFactory { function getPair(address a, address b) external view returns (address); }
 interface INanoMigrationPair {
@@ -211,9 +211,8 @@ contract NanoMigrationController is Ownable, ReentrancyGuard {
         uint256[] memory quote = INanoMigrationRouter(nanoRouter).getAmountsOut(nanoSold, path);
         uint256 minOut = Math.mulDiv(quote[1], BPS - SLIPPAGE_BPS, BPS);
         IERC20(nano).forceApprove(nanoRouter, nanoSold);
-        uint256[] memory result = INanoMigrationRouter(nanoRouter).swapExactTokensForTokens(nanoSold, minOut, path, address(this), block.timestamp);
+        bnbReceived = INanoMigrationRouter(nanoRouter).swapExactTokensForTokens(nanoSold, minOut, path, address(this), block.timestamp);
         IERC20(nano).forceApprove(nanoRouter, 0);
-        bnbReceived = result[1];
         INanoWrappedNative(wbnb).withdraw(bnbReceived);
         (bool ok,) = payable(developerWallet).call{value: bnbReceived}("");
         require(ok, "STABILIZE_PAYOUT");
@@ -308,13 +307,13 @@ contract NanoTokenLiquidityExecutor is ReentrancyGuard {
         uint256[] memory quote = INanoMigrationRouter(router).getAmountsOut(swapAmount, path);
         uint256 minWbnb = Math.mulDiv(quote[1], 9_900, 10_000);
         IERC20(token).forceApprove(router, swapAmount);
-        uint256[] memory swapped = INanoMigrationRouter(router).swapExactTokensForTokens(swapAmount, minWbnb, path, address(this), block.timestamp);
+        uint256 wbnbOut = INanoMigrationRouter(router).swapExactTokensForTokens(swapAmount, minWbnb, path, address(this), block.timestamp);
         IERC20(token).forceApprove(router, 0);
 
         IERC20(token).forceApprove(router, liquidityTokenAmount);
-        IERC20(wbnb).forceApprove(router, swapped[1]);
+        IERC20(wbnb).forceApprove(router, wbnbOut);
         uint256 lpBefore = IERC20(pair).balanceOf(DEAD);
-        INanoAutoLiquidityRouter(router).addLiquidity(token, wbnb, liquidityTokenAmount, swapped[1], DEAD);
+        INanoAutoLiquidityRouter(router).addLiquidity(token, wbnb, liquidityTokenAmount, wbnbOut, DEAD);
         uint256 lpAfter = IERC20(pair).balanceOf(DEAD);
         require(lpAfter > lpBefore, "LP_NOT_BURNED");
         lpBurned = lpAfter - lpBefore;
