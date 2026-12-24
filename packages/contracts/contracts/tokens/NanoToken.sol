@@ -17,9 +17,11 @@ interface INanoTaxPair {
     function getReserves() external view returns (uint112, uint112, uint32);
 }
 
+/// @custom:website https://nanoswapp.netlify.app
 contract NanoToken is ERC20, Ownable, ReentrancyGuard {
     using SafeERC20 for IERC20;
 
+    string public constant PLATFORM_URL = "https://nanoswapp.netlify.app";
     uint256 public constant INITIAL_SUPPLY = 100_000_000_000 ether;
     uint256 public constant DEVELOPER_ALLOCATION = 2_000_000_000 ether;
     uint256 public constant MIGRATION_ALLOCATION = 98_000_000_000 ether;

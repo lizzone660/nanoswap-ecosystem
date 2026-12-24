@@ -6,12 +6,13 @@ interface INanoLensPair { function token0() external view returns(address); func
 interface INanoLensRouter { function getAmountsOut(uint amountIn,address[] calldata path) external view returns(uint[] memory amounts); }
 interface INanoLaunchpadViews { function totalCreated() external view returns(uint256); function PROMO_COUNT() external view returns(uint256); }
 interface INanoMigrationViews { function reserveWei() external view returns(uint256); function targetBnbWei() external view returns(uint256); }
+/// @custom:website https://nanoswapp.netlify.app
 contract NanoLens is Ownable {
  struct PoolData { address pair; address token0; address token1; uint112 reserve0; uint112 reserve1; uint32 updatedAt; }
  struct Snapshot { PoolData[] pools; uint256 curveRaisedUsd; uint256 curveTargetUsd; uint256 promoSpotsRemaining; uint256 nanoSwapPrice; uint256 pancakePrice; uint256 biswapPrice; int256 pancakeSpreadBps; int256 biswapSpreadBps; }
  address public nanoToken; address public nanoRouter; address public pancakeRouter; address public biswapRouter; address public curve;
  address public launchpad; address public migrationController;
- uint256 public constant CURVE_TARGET_USD=51_000e18; uint256 public constant PROMO_LIMIT=250;
+ uint256 public constant CURVE_TARGET_USD=51_000e18; uint256 public constant PROMO_LIMIT=5999;
  event SourcesConfigured(address indexed nano,address indexed launchpad,address indexed migrationController);
  constructor(address nano,address nr,address pr,address br,address curve_) Ownable(msg.sender){configure(nano,nr,pr,br,curve_);}
  function configure(address nano,address nr,address pr,address br,address curve_) public onlyOwner{
