@@ -24,7 +24,7 @@ describe("NanoSwap Milestone 2",function(){
   const feed=await deployMock("MockPriceFeed",8,200000000000n),l=await deployMock("NanoLaunchpad",treasurySigner.address,await feed.getAddress(),[owner.address,alice.address,bob.address]);
   expect(await l.curveFeeBpsForIndex(5999)).eq(0);expect(await l.curveFeeBpsForIndex(6000)).eq(25);
   expect(await l.migrationFeeUsdE8ForIndex(5999)).eq(150000000n);expect(await l.migrationFeeUsdE8ForIndex(6000)).eq(200000000n);
-  const v=await l.minimumDevBuyWei();expect(v).eq(E("0.005"));await expect(l.connect(bob).createToken("Underpaid","LOW",E("1000000"),0,0,0,{value:v-1n})).revertedWith("DEV_BUY");await l.connect(alice).createToken("One","ONE",E("1000000"),0,0,0,{value:v});await l.connect(alice).createToken("Two","TWO",E("1000000"),0,0,0,{value:v});
+  const v=await l.minimumDevBuyWei();expect(v).eq(E("0.005"));await expect(l.connect(bob).createToken("Underpaid","LOW",E("1000000"),0,0,0,{value:v-1n})).revertedWith("DEV_BUY");await l.connect(alice).createToken("One","ONE",E("10000000"),0,0,0,{value:v});await l.connect(alice).createToken("Two","TWO",E("10000000"),0,0,0,{value:v});
   await expect(l.connect(alice).createToken("Three","THR",E("1000000"),0,0,0,{value:v})).revertedWith("FREE_LIMIT");
   await l.pause();await expect(l.connect(bob).createToken("Paused","P","1000000",0,0,0,{value:v})).reverted;
  });
@@ -61,7 +61,7 @@ describe("NanoSwap Milestone 2",function(){
  });
  it("keeps existing curve sells available while launchpad is paused",async()=>{
   const feed=await deployMock("MockPriceFeed",8,200000000000n),l=await deployMock("NanoLaunchpad",treasurySigner.address,await feed.getAddress(),[owner.address,alice.address,bob.address]);
-  const value=await l.minimumDevBuyWei();const tx=await l.connect(alice).createToken("Pause Safe","PS",E("1000000"),0,0,10000,{value});const rc=await tx.wait();const ev=rc.logs.map(x=>{try{return l.interface.parseLog(x)}catch{return null}}).find(x=>x&&x.name==="CurveCreated");const curve=await ethers.getContractAt("NanoBondingCurve",ev.args.curve);const token=await ethers.getContractAt("NanoCurveToken",ev.args.token);
+  const value=await l.minimumDevBuyWei();const tx=await l.connect(alice).createToken("Pause Safe","PS",E("10000000"),0,0,10000,{value});const rc=await tx.wait();const ev=rc.logs.map(x=>{try{return l.interface.parseLog(x)}catch{return null}}).find(x=>x&&x.name==="CurveCreated");const curve=await ethers.getContractAt("NanoBondingCurve",ev.args.curve);const token=await ethers.getContractAt("NanoCurveToken",ev.args.token);
   const amount=(await token.balanceOf(alice.address))/10n;await token.connect(alice).approve(await curve.getAddress(),amount);await l.pause();await curve.connect(alice).sell(amount,0);expect(await l.paused()).eq(true);
  });
  it("leaves internal NANO transfers untaxed and taxes configured external DEX pairs at 1%",async()=>{

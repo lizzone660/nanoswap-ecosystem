@@ -269,9 +269,9 @@ describe("NanoEndToEndMaster — adversarial end-to-end integration", function (
       expect(await launch.migrationFeeUsdE8ForIndex(6000)).eq(200000000n);
       const minBuy = await launch.minimumDevBuyWei();
       expect(minBuy).eq(E("0.005"));
-      await expect(launch.connect(alice).createToken("Underpaid", "LOW", E("1000000"), 0, 0, 0, { value: minBuy - 1n })).revertedWith("DEV_BUY");
-      await launch.connect(alice).createToken("Promo One", "P1", E("1000000"), 0, 0, 0, { value: minBuy });
-      await launch.connect(alice).createToken("Promo Two", "P2", E("1000000"), 0, 0, 0, { value: minBuy });
+      await expect(launch.connect(alice).createToken("Underpaid", "LOW", E("10000000"), 0, 0, 0, { value: minBuy - 1n })).revertedWith("DEV_BUY");
+      await launch.connect(alice).createToken("Promo One", "P1", E("10000000"), 0, 0, 0, { value: minBuy });
+      await launch.connect(alice).createToken("Promo Two", "P2", E("10000000"), 0, 0, 0, { value: minBuy });
       await expect(launch.connect(alice).createToken("Promo Three", "P3", E("1000000"), 0, 0, 0, { value: minBuy })).revertedWith("FREE_LIMIT");
       expect(await launch.totalCreated()).eq(2n);
       expect(await launch.freeCreated(alice.address)).eq(2n);
