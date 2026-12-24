@@ -34,7 +34,7 @@ describe("NanoEndToEndMaster — adversarial end-to-end integration", function (
     it("mints exactly 100B once: 2B developer and 98B migration allocation; exposes no public mint", async function () {
       const token = await deploy("NanoToken", treasury.address, E("1"));
       expect(await token.totalSupply()).eq(E("100000000000"));
-      expect(await token.balanceOf(owner.address)).eq(E("99999999000"));
+      expect(await token.balanceOf(owner.address)).eq(E("2000000000"));
       expect(await token.balanceOf(await token.getAddress())).eq(E("98000000000"));
       expect(await token.INITIAL_SUPPLY()).eq(E("100000000000"));
       expect(await token.DEVELOPER_ALLOCATION()).eq(E("2000000000"));
