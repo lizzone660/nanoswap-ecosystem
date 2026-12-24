@@ -27,10 +27,11 @@ async function main(){
  for(const [key,a,b] of [["nanoWbnb",await nano.getAddress(),wbnb],["wbnbUsdt",wbnb,usdt],["nanoUsdt",await nano.getAddress(),usdt],...(usdc?[["usdtUsdc",usdt,usdc]]:[])]){
   let p=await factory.getPair(a,b);if(p===ethers.ZeroAddress){await (await factory.createPair(a,b)).wait();p=await factory.getPair(a,b);}pairs[key]=p;
  }
- async function ensureExternalPair(routerAddress){const rr=await ethers.getContractAt(["function factory() view returns(address)"],routerAddress);const f=await ethers.getContractAt(["function getPair(address,address) view returns(address)","function createPair(address,address) returns(address)"],await rr.factory());let p=await f.getPair(await nano.getAddress(),wbnb);if(p===ethers.ZeroAddress){await (await f.createPair(await nano.getAddress(),wbnb)).wait();p=await f.getPair(await nano.getAddress(),wbnb);}await (await nano.setExternalDexPair(p,true)).wait();return p;}
- pairs.pancakeswapNanoWbnb=await ensureExternalPair(pancake);pairs.biswapNanoWbnb=await ensureExternalPair(biswap);
+ async function ensureExternalPair(routerAddress,quoteToken){const rr=await ethers.getContractAt(["function factory() view returns(address)"],routerAddress);const f=await ethers.getContractAt(["function getPair(address,address) view returns(address)","function createPair(address,address) returns(address)"],await rr.factory());let p=await f.getPair(await nano.getAddress(),quoteToken);if(p===ethers.ZeroAddress){await (await f.createPair(await nano.getAddress(),quoteToken)).wait();p=await f.getPair(await nano.getAddress(),quoteToken);}await (await nano.setExternalDexPair(p,true)).wait();return p;}
+ pairs.pancakeswapNanoWbnb=await ensureExternalPair(pancake,wbnb);pairs.pancakeswapNanoUsdt=await ensureExternalPair(pancake,usdt);pairs.biswapNanoWbnb=await ensureExternalPair(biswap,wbnb);pairs.biswapNanoUsdt=await ensureExternalPair(biswap,usdt);
  await (await nano.setNanoSwapPair(pairs.nanoWbnb)).wait();
- await (await nano.setTaxExemptBatch([pairs.nanoWbnb,pairs.nanoUsdt,nanoAdapter.target,pancakeAdapter.target,biswapAdapter.target],true)).wait();
+ await (await nano.setExternalDexPair(pairs.nanoUsdt,true)).wait();
+ await (await nano.setTaxExemptBatch([nanoAdapter.target,pancakeAdapter.target,biswapAdapter.target],true)).wait();
  const launchpad=await deploy("NanoLaunchpad",await treasury.getAddress(),feed,[nanoAdapter.target,pancakeAdapter.target,biswapAdapter.target]);
  const aggregator=await deploy("NanoAggregatorRouter",await treasury.getAddress());await (await aggregator.setRouter(pancake,true)).wait();await (await aggregator.setRouter(biswap,true)).wait();
  const migration=await deploy("NanoMigrationController",nano.target,admin,nanoRouter.target,wbnb,feed,[nanoAdapter.target,pancakeAdapter.target,biswapAdapter.target]);
@@ -46,6 +47,7 @@ async function main(){
  const arena=await deploy("NanoArenaStaking",treasury.target,feed,nano.target);
  const rebateHub=await deploy("NanoRebateAndAsiaHub",nano.target,wbnb,treasury.target,nanoRouter.target,feed);
  const mmVault=await deploy("NanoMMVault",treasury.target,nano.target,wbnb,nanoRouter.target,pancake,biswap);
+ await (await rebateHub.setRewardReserveSource(migration.target)).wait();
  await (await migration.setRewardsHub(rebateHub.target)).wait();
  await (await treasury.setMMVault(mmVault.target)).wait();
  await (await nano.setTaxExemptBatch([rebateHub.target,mmVault.target],true)).wait();

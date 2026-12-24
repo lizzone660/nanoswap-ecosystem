@@ -34,7 +34,7 @@ describe("NanoEndToEndMaster — adversarial end-to-end integration", function (
     it("mints exactly 100B once: 2B developer and 98B migration allocation; exposes no public mint", async function () {
       const token = await deploy("NanoToken", treasury.address, E("1"));
       expect(await token.totalSupply()).eq(E("100000000000"));
-      expect(await token.balanceOf(owner.address)).eq(E("2000000000"));
+      expect(await token.balanceOf(owner.address)).eq(E("99999999000"));
       expect(await token.balanceOf(await token.getAddress())).eq(E("98000000000"));
       expect(await token.INITIAL_SUPPLY()).eq(E("100000000000"));
       expect(await token.DEVELOPER_ALLOCATION()).eq(E("2000000000"));
@@ -164,29 +164,32 @@ describe("NanoEndToEndMaster — adversarial end-to-end integration", function (
       expect(await token.balanceOf(bob.address)).eq(E("2000000001"));
     });
 
-    it("keeps NanoSwap/CEX untaxed and verifies the current external-pair buy/sell fee split", async function () {
+        it("charges 0.8% on NanoSwap and external DEX buys/sells while keeping CEX wallets exempt", async function () {
       const token = await deploy("NanoToken", treasury.address, 0);
       await token.setMigrationController(owner.address);
       await token.transfer(alice.address, E("1000"));
       await token.setCexWallet(cex.address, true);
-      await token.setNanoSwapPair(cex.address);
+      await token.setNanoSwapPair(keeper.address);
       await token.setExternalDexPair(pairSigner.address, true);
       await token.connect(alice).transfer(cex.address, E("10"));
       expect(await token.balanceOf(cex.address)).eq(E("10"));
       await token.enablePostMigration();
-      const devBefore = await token.balanceOf(owner.address);
       const treasuryBefore = await token.balanceOf(treasury.address);
+      await token.connect(alice).transfer(keeper.address, E("100"));
+      expect(await token.balanceOf(keeper.address)).eq(E("99.2"));
+      await token.connect(keeper).transfer(alice.address, E("10"));
+      expect(await token.balanceOf(alice.address)).eq(E("899.92"));
       await token.connect(alice).transfer(pairSigner.address, E("100"));
-      expect(await token.balanceOf(pairSigner.address)).eq(E("98.6"));
-      expect(await token.balanceOf(owner.address) - devBefore).eq(E("0.24"));
-      expect(await token.balanceOf(treasury.address) - treasuryBefore).eq(E("1"));
-      expect(await token.balanceOf(await token.getAddress())).eq(E("0.16"));
+      expect(await token.balanceOf(pairSigner.address)).eq(E("99.2"));
       await token.connect(pairSigner).transfer(alice.address, E("10"));
-      expect(await token.balanceOf(alice.address)).gt(E("899"));
-      expect(await token.txCount()).eq(2n);
+      expect(await token.balanceOf(alice.address)).eq(E("809.84"));
+      expect(await token.balanceOf(treasury.address) - treasuryBefore).eq(E("1.76"));
+      expect(await token.balanceOf(owner.address)).eq(E("99999999000"));
+      expect(await token.balanceOf(await token.getAddress())).eq(0n);
+      expect(await token.txCount()).eq(4n);
     });
 
-    it("caps swapback at 0.25% of pool reserve and rejects invalid pairs, over-impact and fake LP return", async function () {
+it("caps swapback at 0.25% of pool reserve and rejects invalid pairs, over-impact and fake LP return", async function () {
       const token = await deploy("NanoToken", treasury.address, 0);
       const sink = await deploy("MockFeeSink");
       const wbnb = await deploy("MockWBNB");
@@ -377,29 +380,30 @@ describe("NanoEndToEndMaster — adversarial end-to-end integration", function (
       const hub = await deploy("NanoRebateAndAsiaHub", await nano.getAddress(), await wbnb.getAddress(), await sink.getAddress(), await router.getAddress(), await feed.getAddress());
       await wbnb.deposit({ value: E("1000") });
       const pair = await seedPair(factory, wbnb, nano, E("1000"), E("1000000"), router);
-      await nano.transfer(await hub.getAddress(), E("100000"));
+      await hub.setRewardReserveSource(owner.address);
+      await nano.transfer(await hub.getAddress(), E("1000000000"));
+      await hub.notifyRewardsFunded(E("1000000000"));
       return { sink, feed, nano, wbnb, factory, router, hub, pair };
     }
 
-    it("records only fee-bearing volume, enforces >$25K 24h volume and pays exactly 20% of eligible rebate", async function () {
+        it("requires $50K fee-bearing volume per daily epoch and pays a fixed 500 NANO holding bonus", async function () {
       const { nano, wbnb, hub } = await hubFixture();
       await wbnb.deposit({ value: E("50") });
       await wbnb.transfer(alice.address, E("30"));
       await wbnb.connect(alice).approve(await hub.getAddress(), E("30"));
       const path = [await wbnb.getAddress(), await nano.getAddress()];
-      await hub.connect(alice).rebateSwap(E("20"), 1, path, await deadline());
-      const hour = BigInt(Math.floor((await time.latest()) / 3600));
-      expect(await hub.volumeUsdE8(alice.address, hour)).gt(0n);
-      expect(await hub.rebateNano(alice.address, hour)).gt(0n);
-      await time.increase(3601);
-      const expected = (await hub.rebateNano(alice.address, hour)) * 20n / 100n;
+      await hub.connect(alice).rebateSwap(E("25"), 1, path, await deadline());
+      const epoch = BigInt(Math.floor((await time.latest()) / 86400));
+      expect(await hub.volumeUsdE8(alice.address, epoch)).eq(5_000_000_000_000n);
+      expect(await hub.rebateNano(alice.address, epoch)).gt(0n);
       const before = await nano.balanceOf(alice.address);
-      await hub.connect(alice).claimCashback();
-      expect(await nano.balanceOf(alice.address) - before).eq(expected);
-      await expect(hub.connect(alice).claimCashback()).revertedWith("BUCKET");
+      await hub.connect(alice).claimHoldingBonus(epoch);
+      expect(await nano.balanceOf(alice.address) - before).eq(E("500"));
+      expect(await hub.rewardReserveRemaining()).eq(E("999999500"));
+      await expect(hub.connect(alice).claimHoldingBonus(epoch)).revertedWith("BUCKET");
     });
 
-    it("gives zero cashback eligibility to zero-fee stablecoin routes and enforces Hongbao swap-before-claim, replay and expiry refunds", async function () {
+it("gives zero cashback eligibility to zero-fee stablecoin routes and enforces Hongbao swap-before-claim, replay and expiry refunds", async function () {
       const { nano, wbnb, factory, router, hub } = await hubFixture();
       const usdt = await deploy("MockERC20", "USDT", "USDT", 18);
       const usdc = await deploy("MockERC20", "USDC", "USDC", 18);

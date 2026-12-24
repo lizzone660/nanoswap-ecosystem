@@ -43,21 +43,40 @@ describe("NanoTokenLifecycle — Milestone 2.5", function () {
     expect(await token.balanceOf(holder.address)).eq(E("2000000001"));
   });
 
-  it("keeps NanoSwap and CEX transfers untaxed and applies the locked external DEX 0.5%/0.4% plus 1% protocol tax", async () => {
+  it("charges a universal 0.8% tax on NanoSwap, PancakeSwap and Biswap buys and sells while exempting protocol and CEX wallets", async () => {
+    const [nanoPair, pancakePair, biswapPair, mmVault] = (await ethers.getSigners()).slice(6, 10);
     const token = await deploy("NanoToken", treasury.address, E("1"));
     await token.setMigrationController(seller.address);
     await token.transfer(buyer.address, E("1000"));
+    await token.setNanoSwapPair(nanoPair.address);
+    await token.setExternalDexPair(pancakePair.address, true);
+    await token.setExternalDexPair(biswapPair.address, true);
     await token.setCexWallet(cex.address, true);
-    await token.setExternalDexPair(externalPair.address, true);
-    await token.connect(buyer).transfer(cex.address, E("10"));
-    expect(await token.balanceOf(cex.address)).eq(E("10"));
+    await token.setProtocolContract(mmVault.address, true);
+    expect(await token.DEX_TAX_BPS()).eq(80n);
+
+    for (const pair of [nanoPair, pancakePair, biswapPair]) {
+      await token.connect(buyer).transfer(pair.address, E("100"));
+      expect(await token.balanceOf(pair.address)).eq(E("99.2"));
+    }
+    expect(await token.balanceOf(treasury.address)).eq(E("2.4"));
     await token.connect(seller).enablePostMigration();
-    await token.connect(buyer).transfer(externalPair.address, E("100"));
-    expect(await token.balanceOf(externalPair.address)).eq(E("98.6"));
-    expect(await token.balanceOf(owner.address)).eq(E("1999999000.24"));
-    expect(await token.balanceOf(treasury.address)).eq(E("1"));
-    await token.connect(externalPair).transfer(buyer.address, E("10"));
-    expect(await token.balanceOf(buyer.address)).eq(E("899.85"));
+
+    for (const pair of [nanoPair, pancakePair, biswapPair]) {
+      await token.connect(pair).transfer(buyer.address, E("10"));
+    }
+    expect(await token.balanceOf(buyer.address)).eq(E("729.76"));
+    expect(await token.balanceOf(treasury.address)).eq(E("2.64"));
+
+    await token.connect(buyer).transfer(treasury.address, E("1"));
+    await token.connect(buyer).transfer(mmVault.address, E("1"));
+    await token.connect(buyer).transfer(seller.address, E("1"));
+    await token.connect(buyer).transfer(cex.address, E("1"));
+    expect(await token.balanceOf(treasury.address)).eq(E("3.64"));
+    expect(await token.balanceOf(mmVault.address)).eq(E("1"));
+    expect(await token.balanceOf(seller.address)).eq(E("98000000001"));
+    expect(await token.balanceOf(cex.address)).eq(E("1"));
+    expect(await token.balanceOf(owner.address)).eq(E("1999999000"));
   });
 
   it("caps the 40% auto-liquidity swapback input at 0.25% of the pair token reserve", async () => {
@@ -94,7 +113,7 @@ describe("NanoTokenLifecycle — Milestone 2.5", function () {
     }
     expect(await token.txCount()).eq(150n);
     expect(await token.totalSupply()).eq(E("99999950000"));
-    expect(await token.balanceOf(owner.address)).eq(E("89999950000.36"));
+    expect(await token.balanceOf(owner.address)).eq(E("89999950000"));
     expect(await token.burnCompleted()).eq(false);
     expect(await token.BURN_FLOOR()).eq(E("5000000000"));
   });

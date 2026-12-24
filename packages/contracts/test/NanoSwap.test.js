@@ -64,13 +64,13 @@ describe("NanoSwap Milestone 2",function(){
   const value=await l.minimumDevBuyWei();const tx=await l.connect(alice).createToken("Pause Safe","PS",E("10000000"),0,0,10000,{value});const rc=await tx.wait();const ev=rc.logs.map(x=>{try{return l.interface.parseLog(x)}catch{return null}}).find(x=>x&&x.name==="CurveCreated");const curve=await ethers.getContractAt("NanoBondingCurve",ev.args.curve);const token=await ethers.getContractAt("NanoCurveToken",ev.args.token);
   const amount=(await token.balanceOf(alice.address))/10n;await token.connect(alice).approve(await curve.getAddress(),amount);await l.pause();await curve.connect(alice).sell(amount,0);expect(await l.paused()).eq(true);
  });
- it("leaves internal NANO transfers untaxed and taxes configured external DEX pairs at 1%",async()=>{
-  const n=await deployMock("NanoToken",treasurySigner.address,E("10000"));await n.setTaxExempt(bob.address,true);await n.transfer(alice.address,E("1000"));
-  await n.connect(alice).transfer(bob.address,E("100"));expect(await n.balanceOf(bob.address)).eq(E("100"));
-  await n.setExternalDexPair(admin.address,true);await n.connect(alice).transfer(admin.address,E("100"));expect(await n.balanceOf(admin.address)).eq(E("99"));expect(await n.balanceOf(treasurySigner.address)).eq(E("1"));
- });
+   it("leaves ordinary and exempt-wallet transfers untaxed and routes the universal 0.8% DEX tax to treasury",async()=>{
+   const n=await deployMock("NanoToken",treasurySigner.address,E("10000"));await n.setTaxExempt(bob.address,true);await n.transfer(alice.address,E("1000"));
+   await n.connect(alice).transfer(bob.address,E("100"));expect(await n.balanceOf(bob.address)).eq(E("100"));
+   await n.setExternalDexPair(admin.address,true);await n.connect(alice).transfer(admin.address,E("100"));expect(await n.balanceOf(admin.address)).eq(E("99.2"));expect(await n.balanceOf(treasurySigner.address)).eq(E("0.8"));
+  });
 
- it("values BNB in USDT through the live NanoDexRouter quote",async()=>{
+it("values BNB in USDT through the live NanoDexRouter quote",async()=>{
   const w=await deployMock("MockWBNB"),u=await deployMock("MockERC20","USDT","USDT",18),n=await deployMock("MockERC20","NANO","NANO",18),tr=await deployMock("NanoTreasurySplitter",admin.address,await n.getAddress(),await u.getAddress()),f=await deployMock("NanoDexFactory",await tr.getAddress()),r=await deployMock("NanoDexRouter",await f.getAddress(),await w.getAddress());
   await f.createPair(await w.getAddress(),await u.getAddress());const pair=await ethers.getContractAt("NanoDexPair",await f.getPair(await w.getAddress(),await u.getAddress()));await w.deposit({value:E("1")});await w.transfer(await pair.getAddress(),E("1"));await u.transfer(await pair.getAddress(),E("2000"));await pair.mint(owner.address);
   await tr.configureValuation(await r.getAddress(),await w.getAddress(),100);await owner.sendTransaction({to:await tr.getAddress(),value:E("0.1")});const quote=await r.getAmountsOut(E("0.1"),[await w.getAddress(),await u.getAddress()]);expect(await tr.bnbValueUsdt()).eq(quote[1]);

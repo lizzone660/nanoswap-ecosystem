@@ -16,6 +16,7 @@ interface INanoMigrationToken is IERC20 {
     function setBurnPhaseActive(bool active) external;
     function burnCompleted() external view returns (bool);
 }
+interface INanoRewardsHub { function notifyRewardsFunded(uint256 amount) external; }
 interface INanoWrappedNative is IERC20 {
     function withdraw(uint256 amount) external;
 }
@@ -66,6 +67,7 @@ contract NanoMigrationController is Ownable, ReentrancyGuard {
     uint256 public marketReserve;
     bool public graduated;
     address public rewardsHub;
+    bool public rewardsVaultFunded;
     uint256 public referencePrice;
     uint256 public lastStabilizationAt;
 
@@ -97,6 +99,7 @@ contract NanoMigrationController is Ownable, ReentrancyGuard {
 
     function setRewardsHub(address hub) external onlyOwner {
         require(hub != address(0) && hub.code.length > 0, "REWARDS_HUB");
+        require(!rewardsVaultFunded || hub == rewardsHub, "REWARDS_ALREADY_FUNDED");
         rewardsHub = hub;
         emit RewardsHubSet(hub);
         if (INanoMigrationToken(nano).burnCompleted()) _fundRewardsHub();
@@ -109,9 +112,13 @@ contract NanoMigrationController is Ownable, ReentrancyGuard {
 
     function _fundRewardsHub() private {
         if (rewardsHub == address(0)) return;
-        uint256 amount = IERC20(nano).balanceOf(address(this));
-        if (amount == 0) return;
+        if (rewardsVaultFunded) return;
+        uint256 balance = IERC20(nano).balanceOf(address(this));
+        require(balance >= REWARD_RESERVE, "REWARD_RESERVE_SHORT");
+        uint256 amount = REWARD_RESERVE;
         IERC20(nano).safeTransfer(rewardsHub, amount);
+        INanoRewardsHub(rewardsHub).notifyRewardsFunded(amount);
+        rewardsVaultFunded = true;
         marketReserve = IERC20(nano).balanceOf(address(this));
         emit RewardsVaultFunded(rewardsHub, amount);
     }

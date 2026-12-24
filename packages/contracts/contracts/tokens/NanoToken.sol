@@ -30,6 +30,7 @@ contract NanoToken is ERC20, Ownable, ReentrancyGuard {
     uint256 public constant MAX_WALLET = INITIAL_SUPPLY * 2 / 100;
     uint256 public constant LIMIT_DURATION = 24 hours;
     uint256 public constant BPS = 10_000;
+    uint256 public constant DEX_TAX_BPS = 80;
     address public constant DEAD = 0x000000000000000000000000000000000000dEaD;
 
     address public developerWallet;
@@ -104,6 +105,11 @@ contract NanoToken is ERC20, Ownable, ReentrancyGuard {
     function setExternalDexPair(address pair, bool enabled) external onlyOwner {
         require(pair != address(0), "PAIR");
         externalDexPair[pair] = enabled;
+        if (enabled) {
+            // A configured DEX pair must never inherit a generic protocol exemption.
+            taxExempt[pair] = false;
+            protocolContracts[pair] = false;
+        }
         emit ExternalDexPairSet(pair, enabled);
     }
 
@@ -111,7 +117,8 @@ contract NanoToken is ERC20, Ownable, ReentrancyGuard {
         require(pair != address(0), "PAIR");
         nanoSwapPair = pair;
         protocolContracts[pair] = true;
-        taxExempt[pair] = true;
+        // DEX-pair precedence in _isExempt keeps this pair taxable despite its protocol flag.
+        taxExempt[pair] = false;
     }
 
     function setProtocolContract(address account, bool enabled) external onlyOwner {
@@ -170,8 +177,10 @@ contract NanoToken is ERC20, Ownable, ReentrancyGuard {
     }
 
     function _isExempt(address account) private view returns (bool) {
+        // DEX pairs are taxable even if another configuration path marked them as protocol contracts.
+        if (account == nanoSwapPair || externalDexPair[account]) return false;
         return account == address(0) || account == developerWallet || account == migrationController ||
-            taxExempt[account] || protocolContracts[account] || cexWallets[account] || account == nanoSwapPair;
+            account == treasury || taxExempt[account] || protocolContracts[account] || cexWallets[account];
     }
 
     function _update(address from, address to, uint256 value) internal override {
@@ -181,27 +190,13 @@ contract NanoToken is ERC20, Ownable, ReentrancyGuard {
             if (to.code.length == 0) require(balanceOf(to) + value <= MAX_WALLET, "MAX_WALLET");
         }
 
-        bool externalTrade = externalDexPair[from] || externalDexPair[to];
-        bool dexActivity = externalTrade || from == nanoSwapPair || to == nanoSwapPair;
-        if (externalTrade && from != address(0) && to != address(0) && !exempt) {
-            // Preserve the pre-migration legacy 1% external-pair tax used by existing deployments.
-            if (!postMigrationEnabled) {
-                uint256 legacyTax = Math.mulDiv(value, 100, BPS);
-                if (legacyTax > 0) super._update(from, treasury, legacyTax);
-                value -= legacyTax;
-            } else {
-                uint256 baseBps = externalDexPair[from] ? 50 : 40;
-                uint256 baseTax = Math.mulDiv(value, baseBps, BPS);
-                uint256 protocolTax = Math.mulDiv(value, 100, BPS);
-                uint256 developerPart = Math.mulDiv(baseTax, 60, 100);
-                uint256 liquidityPart = baseTax - developerPart;
-                uint256 deductions = baseTax + protocolTax;
-                require(deductions <= value, "TAX_EXCEEDS_TRANSFER");
-                if (developerPart > 0) super._update(from, developerWallet, developerPart);
-                if (liquidityPart > 0) super._update(from, address(this), liquidityPart);
-                if (protocolTax > 0) super._update(from, treasury, protocolTax);
-                value -= deductions;
-            }
+        bool dexActivity = externalDexPair[from] || externalDexPair[to] ||
+            from == nanoSwapPair || to == nanoSwapPair;
+        if (dexActivity && from != address(0) && to != address(0) && !exempt) {
+            // One universal 0.8% tax on DEX buys and sells across NanoSwap, PancakeSwap and Biswap.
+            uint256 protocolTax = Math.mulDiv(value, DEX_TAX_BPS, BPS);
+            if (protocolTax > 0) super._update(from, treasury, protocolTax);
+            value -= protocolTax;
         }
         super._update(from, to, value);
 

@@ -26,23 +26,25 @@ describe("NanoEcosystemFull ÃÂÃÂÃÂÃÂÃÂÃÂÃ
   const before=await c.balanceOf(alice.address);await router.connect(alice).swapExactTokensForTokens(E("1"),1,path,alice.address,(await ethers.provider.getBlock("latest")).timestamp+120);
   expect(await c.balanceOf(alice.address)).to.be.gt(before);
  });
- it("records only fee-bearing BNB-equivalent volume and pays a 20% rebate after the hourly bucket closes",async function(){
-  await factory.createPair(await wbnb.getAddress(),await nano.getAddress());
-  const pair=await factory.getPair(await wbnb.getAddress(),await nano.getAddress());const p=await ethers.getContractAt("NanoDexPair",pair);
-  await wbnb.deposit({value:E("1000")});await wbnb.transfer(pair,E("1000"));await nano.transfer(pair,E("1000000"));await p.mint(owner.address);
-  await nano.transfer(await hub.getAddress(),E("1000000"));
-  await wbnb.connect(alice).deposit({value:E("43")});await wbnb.connect(alice).approve(await hub.getAddress(),E("43"));
-  const before=await nano.balanceOf(alice.address);
-  await hub.connect(alice).rebateSwap(E("43"),1,[await wbnb.getAddress(),await nano.getAddress()],(await ethers.provider.getBlock("latest")).timestamp+120);
-  expect(await hub.hasSwappedOnNanoSwap(alice.address)).eq(true);
-  const now=(await ethers.provider.getBlock("latest")).timestamp;await ethers.provider.send("evm_increaseTime",[(Math.floor(now/3600)+1)*3600-now+1]);await ethers.provider.send("evm_mine",[]);
-  await hub.connect(alice).claimCashback();expect(await nano.balanceOf(alice.address)).to.be.gt(before);
-  const usdt=await deploy("MockERC20","USDT","USDT",18),usdc=await deploy("MockERC20","USDC","USDC",18);
-  await factory.setStablecoin(await usdt.getAddress(),true);await factory.setStablecoin(await usdc.getAddress(),true);
-  await factory.setStablecoin(await usdt.getAddress(),true);await factory.setStablecoin(await usdc.getAddress(),true);await usdt.approve(await router.getAddress(),E("100"));await usdc.approve(await router.getAddress(),E("100"));await router.addLiquidity(await usdt.getAddress(),await usdc.getAddress(),E("100"),E("100"),owner.address);const stablePair=await factory.getPair(await usdt.getAddress(),await usdc.getAddress());
-  expect(await (await ethers.getContractAt("NanoDexPair",stablePair)).swapFeeBps()).eq(0);await usdt.transfer(alice.address,E("1"));await usdt.connect(alice).approve(await hub.getAddress(),E("1"));await expect(hub.connect(alice).rebateSwap(E("1"),1,[await usdt.getAddress(),await usdc.getAddress()],(await ethers.provider.getBlock("latest")).timestamp+120)).revertedWith("NO_FEE_BEARING_VOLUME");
- });
- it("charges early unstaking and mints the USD-priced ERC721 VIP pass",async function(){
+   it("records daily fee-bearing volume and pays the fixed 500 NANO holding bonus at $50K",async function(){
+   await factory.createPair(await wbnb.getAddress(),await nano.getAddress());
+   const pair=await factory.getPair(await wbnb.getAddress(),await nano.getAddress());const p=await ethers.getContractAt("NanoDexPair",pair);
+   await wbnb.deposit({value:E("1000")});await wbnb.transfer(pair,E("1000"));await nano.transfer(pair,E("1000000"));await p.mint(owner.address);
+   await hub.setRewardReserveSource(owner.address);await nano.transfer(await hub.getAddress(),E("1000000000"));await hub.notifyRewardsFunded(E("1000000000"));
+   await wbnb.connect(alice).deposit({value:E("84")});await wbnb.connect(alice).approve(await hub.getAddress(),E("84"));
+   await hub.connect(alice).rebateSwap(E("84"),1,[await wbnb.getAddress(),await nano.getAddress()],(await ethers.provider.getBlock("latest")).timestamp+120);
+   expect(await hub.hasSwappedOnNanoSwap(alice.address)).eq(true);
+   const epoch=BigInt(Math.floor((await ethers.provider.getBlock("latest")).timestamp/86400));
+   expect(await hub.volumeUsdE8(alice.address,epoch)).gte(5_000_000_000_000n);
+   const before=await nano.balanceOf(alice.address);await hub.connect(alice).claimHoldingBonus(epoch);
+   expect(await nano.balanceOf(alice.address)-before).eq(E("500"));
+   expect(await hub.rewardReserveRemaining()).eq(E("999999500"));
+   const usdt=await deploy("MockERC20","USDT","USDT",18),usdc=await deploy("MockERC20","USDC","USDC",18);
+   await factory.setStablecoin(await usdt.getAddress(),true);await factory.setStablecoin(await usdc.getAddress(),true);
+   await usdt.approve(await router.getAddress(),E("100"));await usdc.approve(await router.getAddress(),E("100"));await router.addLiquidity(await usdt.getAddress(),await usdc.getAddress(),E("100"),E("100"),owner.address);const stablePair=await factory.getPair(await usdt.getAddress(),await usdc.getAddress());
+   expect(await (await ethers.getContractAt("NanoDexPair",stablePair)).swapFeeBps()).eq(0);await usdt.transfer(alice.address,E("1"));await usdt.connect(alice).approve(await hub.getAddress(),E("1"));await expect(hub.connect(alice).rebateSwap(E("1"),1,[await usdt.getAddress(),await usdc.getAddress()],(await ethers.provider.getBlock("latest")).timestamp+120)).revertedWith("NO_FEE_BEARING_VOLUME");
+  });
+it("charges early unstaking and mints the USD-priced ERC721 VIP pass",async function(){
   await nano.transfer(alice.address,E("100"));await nano.connect(alice).approve(await arena.getAddress(),E("100"));await arena.connect(alice).stakeNano(E("100"));await arena.connect(alice).unstakeNano(E("100"));
   expect(await nano.balanceOf(await arena.treasury())).eq(E("1"));
   const fee=E("5")/600n;await arena.connect(alice).mintNanoPass({value:fee});expect(await arena.ownerOf(1)).eq(alice.address);
