@@ -255,19 +255,21 @@ describe("NanoEndToEndMaster — adversarial end-to-end integration", function (
     });
   });
 
-  describe("E. Promo launchpad #1–#251 boundary and creator suite", function () {
-    it("enforces free promo economics through index 250 and paid economics from index 251", async function () {
+  describe("E. Promo launchpad #1–#6000 boundary and creator suite", function () {
+    it("enforces free promo economics through index 5999 and paid economics from index 6000", async function () {
       const feed = await deploy("MockPriceFeed", 8, 200000000000n);
       const sink = await deploy("MockFeeSink");
       const launch = await deploy("NanoLaunchpad", await sink.getAddress(), await feed.getAddress(), [owner.address, alice.address, bob.address]);
-      expect(await launch.PROMO_COUNT()).eq(250n);
+      expect(await launch.PROMO_COUNT()).eq(5999n);
       expect(await launch.FREE_PER_WALLET()).eq(2n);
       expect(await launch.curveFeeBpsForIndex(1)).eq(0n);
-      expect(await launch.curveFeeBpsForIndex(250)).eq(0n);
-      expect(await launch.curveFeeBpsForIndex(251)).eq(25n);
-      expect(await launch.migrationFeeUsdE8ForIndex(250)).eq(150000000n);
-      expect(await launch.migrationFeeUsdE8ForIndex(251)).eq(200000000n);
+      expect(await launch.curveFeeBpsForIndex(5999)).eq(0n);
+      expect(await launch.curveFeeBpsForIndex(6000)).eq(25n);
+      expect(await launch.migrationFeeUsdE8ForIndex(5999)).eq(150000000n);
+      expect(await launch.migrationFeeUsdE8ForIndex(6000)).eq(200000000n);
       const minBuy = await launch.minimumDevBuyWei();
+      expect(minBuy).eq(E("0.005"));
+      await expect(launch.connect(alice).createToken("Underpaid", "LOW", E("1000000"), 0, 0, 0, { value: minBuy - 1n })).revertedWith("DEV_BUY");
       await launch.connect(alice).createToken("Promo One", "P1", E("1000000"), 0, 0, 0, { value: minBuy });
       await launch.connect(alice).createToken("Promo Two", "P2", E("1000000"), 0, 0, 0, { value: minBuy });
       await expect(launch.connect(alice).createToken("Promo Three", "P3", E("1000000"), 0, 0, 0, { value: minBuy })).revertedWith("FREE_LIMIT");
@@ -285,7 +287,8 @@ describe("NanoEndToEndMaster — adversarial end-to-end integration", function (
       const launch = await deploy("NanoLaunchpad", await sink.getAddress(), await feed.getAddress(), [await router.getAddress(), await router.getAddress(), await router.getAddress()]);
       const suite = await deploy("NanoCreatorSuite", await launch.getAddress(), await sink.getAddress());
       const fee = await suite.feeInWei(200000000n);
-      const devBuy = E("0.001");
+      const devBuy = await launch.minimumDevBuyWei();
+      expect(devBuy).eq(E("0.005"));
       const tx = await suite.connect(alice).launchBundledToken("Bundle", "BND", E("1000000000"), 0, 0, 200, [bob.address], [E("0.001")], 1, { value: fee + devBuy + E("0.001") });
       const receipt = await tx.wait();
       const event = receipt.logs.map(l => { try { return suite.interface.parseLog(l); } catch { return null; } }).find(x => x && x.name === "TokenBundled");
