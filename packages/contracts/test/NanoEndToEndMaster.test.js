@@ -6,7 +6,7 @@ const E = ethers.parseEther;
 const DEAD = "0x000000000000000000000000000000000000dEaD";
 const ZERO = ethers.ZeroAddress;
 
-describe("NanoEndToEndMaster — adversarial end-to-end integration", function () {
+describe("NanoEndToEndMaster â adversarial end-to-end integration", function () {
   let owner, alice, bob, carol, treasury, cex, pairSigner, keeper;
   async function deploy(name, ...args) {
     const F = await ethers.getContractFactory(name);
@@ -31,18 +31,18 @@ describe("NanoEndToEndMaster — adversarial end-to-end integration", function (
   });
 
   describe("A. Genesis, immutable supply and ownership boundaries", function () {
-    it("mints exactly 100B once: 2B developer and 98B migration allocation; exposes no public mint", async function () {
+    it("mints exactly 100B once: 5B developer and 95B migration allocation; exposes no public mint", async function () {
       const token = await deploy("NanoToken", treasury.address, E("1"));
       expect(await token.totalSupply()).eq(E("100000000000"));
-      expect(await token.balanceOf(owner.address)).eq(E("2000000000"));
-      expect(await token.balanceOf(await token.getAddress())).eq(E("98000000000"));
+      expect(await token.balanceOf(owner.address)).eq(E("5000000000"));
+      expect(await token.balanceOf(await token.getAddress())).eq(E("95000000000"));
       expect(await token.INITIAL_SUPPLY()).eq(E("100000000000"));
-      expect(await token.DEVELOPER_ALLOCATION()).eq(E("2000000000"));
-      expect(await token.MIGRATION_ALLOCATION()).eq(E("98000000000"));
+      expect(await token.DEVELOPER_ALLOCATION()).eq(E("5000000000"));
+      expect(await token.MIGRATION_ALLOCATION()).eq(E("95000000000"));
       expect(token.interface.fragments.some(f => f.type === "function" && f.name === "mint")).eq(false);
       await expect(token.connect(alice).setMigrationController(alice.address)).reverted;
       await token.setMigrationController(alice.address);
-      expect(await token.balanceOf(alice.address)).eq(E("98000000000"));
+      expect(await token.balanceOf(alice.address)).eq(E("95000000000"));
       expect(await token.balanceOf(await token.getAddress())).eq(0n);
       await expect(token.setMigrationController(bob.address)).revertedWith("CONTROLLER_SET");
       expect(await token.totalSupply()).eq(E("100000000000"));
@@ -104,8 +104,12 @@ describe("NanoEndToEndMaster — adversarial end-to-end integration", function (
       expect(await token.postMigrationEnabled()).eq(true);
       expect(await controller.VENUE_BNB_USD()).eq(E("17000"));
       expect(await controller.VENUE_NANO_USD()).eq(E("17000"));
-      expect(await controller.BURN_RESERVE()).eq(E("95000000000"));
-      expect(await controller.REWARD_RESERVE()).eq(E("1000000000"));
+      expect(await controller.BURN_RESERVE()).eq(E("92000000000"));
+      expect(await controller.REWARD_RESERVE()).eq(E("500000000"));
+      expect(await controller.LIQUIDITY_RESERVE()).eq(E("1500000000"));
+      expect(await controller.STABILIZATION_RESERVE()).eq(E("1000000000"));
+      expect(await controller.MARKET_RESERVE()).eq(E("3000000000"));
+      expect(await token.balanceOf(await controller.marketReserveVault())).eq(E("3000000000"));
       for (const venue of venues) {
         const pairAddress = await venue.factory.getPair(await token.getAddress(), await wbnb.getAddress());
         expect(pairAddress).not.eq(ZERO);
@@ -113,7 +117,7 @@ describe("NanoEndToEndMaster — adversarial end-to-end integration", function (
         expect(await pair.balanceOf(DEAD)).gt(0n);
         expect(await pair.totalSupply()).gt(await pair.MINIMUM_LIQUIDITY());
       }
-      expect(await token.balanceOf(await controller.getAddress())).gte(E("96000000000"));
+      expect(await token.balanceOf(await controller.getAddress())).eq(E("92000000000"));
       await expect(controller.connect(bob).buy(0, { value: E("0.001") })).reverted;
     });
 
@@ -210,7 +214,7 @@ it("caps swapback at 0.25% of pool reserve and rejects invalid pairs, over-impac
   });
 
   describe("D. Transaction counter burn, hard floor and reward accounting", function () {
-    it("burns exactly 50,000 NANO after 150 DEX transfers and leaves the 95B burn + 1B reward reserves intact", async function () {
+    it("burns exactly 500,000 NANO after 150 DEX transfers while preserving the 8B floor", async function () {
       const token = await deploy("NanoToken", treasury.address, 0);
       await token.setMigrationController(owner.address);
       await token.enablePostMigration();
@@ -219,10 +223,10 @@ it("caps swapback at 0.25% of pool reserve and rejects invalid pairs, over-impac
       const supplyBefore = await token.totalSupply();
       for (let i = 0; i < 150; i++) await token.connect(alice).transfer(pairSigner.address, E("1"));
       expect(await token.txCount()).eq(150n);
-      expect(supplyBefore - await token.totalSupply()).eq(E("50000"));
-      expect(await token.balanceOf(owner.address)).lt(E("98000000000"));
+      expect(supplyBefore - await token.totalSupply()).eq(E("500000"));
+      expect(await token.balanceOf(owner.address)).eq(E("89999500000"));
       expect(await token.burnCompleted()).eq(false);
-      expect(await token.BURN_FLOOR()).eq(E("5000000000"));
+      expect(await token.BURN_FLOOR()).eq(E("8000000000"));
     });
 
     it("does not permit unauthorized burn activation and preserves supply at or above the hard floor", async function () {
@@ -236,7 +240,7 @@ it("caps swapback at 0.25% of pool reserve and rejects invalid pairs, over-impac
       expect(await token.totalSupply()).gte(await token.BURN_FLOOR());
     });
 
-    it("funds the cashback/loyalty hub only after burn completion and validates Merkle holder claims", async function () {
+    it("charges Merkle loyalty rewards against the same capped 500M pool as fixed holding bonuses", async function () {
       const nano = await deploy("MockERC20", "NANO", "NANO", 18);
       const wbnb = await deploy("MockWBNB");
       const sink = await deploy("MockFeeSink");
@@ -244,7 +248,9 @@ it("caps swapback at 0.25% of pool reserve and rejects invalid pairs, over-impac
       const factory = await deploy("NanoDexFactory", await sink.getAddress());
       const router = await deploy("NanoDexRouter", await factory.getAddress(), await wbnb.getAddress());
       const hub = await deploy("NanoRebateAndAsiaHub", await nano.getAddress(), await wbnb.getAddress(), await sink.getAddress(), await router.getAddress(), await feed.getAddress());
-      await nano.transfer(await hub.getAddress(), E("1000"));
+      await hub.setRewardReserveSource(owner.address);
+      await nano.transfer(await hub.getAddress(), E("500000000"));
+      await hub.notifyRewardsFunded(E("500000000"));
       const day = BigInt(Math.floor((await time.latest()) / 86400));
       const amount = E("10");
       const inner = ethers.keccak256(ethers.AbiCoder.defaultAbiCoder().encode(["address", "uint256", "uint64"], [alice.address, amount, day]));
@@ -254,11 +260,12 @@ it("caps swapback at 0.25% of pool reserve and rejects invalid pairs, over-impac
       await expect(hub.connect(bob).claimHolderLoyalty(day, amount, [])).revertedWith("LOYALTY_PROOF");
       await hub.connect(alice).claimHolderLoyalty(day, amount, []);
       expect(await nano.balanceOf(alice.address)).eq(E("11"));
+      expect(await hub.rewardReserveRemaining()).eq(E("499999990"));
       await expect(hub.connect(alice).claimHolderLoyalty(day, amount, [])).revertedWith("LOYALTY_CLAIM");
     });
   });
 
-  describe("E. Promo launchpad #1–#6000 boundary and creator suite", function () {
+  describe("E. Promo launchpad #1â#6000 boundary and creator suite", function () {
     it("enforces free promo economics through index 5999 and paid economics from index 6000", async function () {
       const feed = await deploy("MockPriceFeed", 8, 200000000000n);
       const sink = await deploy("MockFeeSink");
@@ -381,8 +388,8 @@ it("caps swapback at 0.25% of pool reserve and rejects invalid pairs, over-impac
       await wbnb.deposit({ value: E("1000") });
       const pair = await seedPair(factory, wbnb, nano, E("1000"), E("1000000"), router);
       await hub.setRewardReserveSource(owner.address);
-      await nano.transfer(await hub.getAddress(), E("1000000000"));
-      await hub.notifyRewardsFunded(E("1000000000"));
+      await nano.transfer(await hub.getAddress(), E("500000000"));
+      await hub.notifyRewardsFunded(E("500000000"));
       return { sink, feed, nano, wbnb, factory, router, hub, pair };
     }
 
@@ -399,7 +406,7 @@ it("caps swapback at 0.25% of pool reserve and rejects invalid pairs, over-impac
       const before = await nano.balanceOf(alice.address);
       await hub.connect(alice).claimHoldingBonus(epoch);
       expect(await nano.balanceOf(alice.address) - before).eq(E("500"));
-      expect(await hub.rewardReserveRemaining()).eq(E("999999500"));
+      expect(await hub.rewardReserveRemaining()).eq(E("499999500"));
       await expect(hub.connect(alice).claimHoldingBonus(epoch)).revertedWith("BUCKET");
     });
 
@@ -435,8 +442,8 @@ it("gives zero cashback eligibility to zero-fee stablecoin routes and enforces H
     });
   });
 
-  describe("H. Treasury 45/45/10 distribution and MM vault access control", function () {
-    it("splits 45% admin, 45% equally across Tri-DEX LP adapters and 10% MM vault", async function () {
+  describe("H. Treasury 45/22.5/11.25/11.25/10 distribution and MM vault access control", function () {
+    it("splits 45% admin, 22.5% NanoSwap LP, 11.25% PancakeSwap LP, 11.25% Biswap LP and 10% MM vault", async function () {
       const nano = await deploy("MockERC20", "NANO", "NANO", 18);
       const usdt = await deploy("MockERC20", "USDT", "USDT", 18);
       const sink = await deploy("MockFeeSink");
@@ -455,8 +462,10 @@ it("gives zero cashback eligibility to zero-fee stablecoin routes and enforces H
       await splitter.distributeTreasury();
       expect(await usdt.balanceOf(alice.address)).eq(E("45"));
       expect(await usdt.balanceOf(await vault.getAddress())).eq(E("10"));
-      for (const adapter of adapters) expect(await usdt.balanceOf(await adapter.getAddress())).eq(E("15"));
-      expect(await nano.balanceOf(DEAD)).eq(E("4.5"));
+      expect(await usdt.balanceOf(await adapters[0].getAddress())).eq(E("22.5"));
+      expect(await usdt.balanceOf(await adapters[1].getAddress())).eq(E("11.25"));
+      expect(await usdt.balanceOf(await adapters[2].getAddress())).eq(E("11.25"));
+      expect(await nano.balanceOf(DEAD)).eq(E("9"));
     });
 
     it("restricts MM vault rebalancing to owner/keepers and allowlisted routers", async function () {

@@ -69,7 +69,10 @@ jobs:
           NODE
       - run: pnpm exec hardhat run scripts/computeInitHash.js
       - run: pnpm exec hardhat compile
-      - run: pnpm exec hardhat test
+      - name: Run NanoHeavyStressSmoke integration suite
+        run: pnpm exec hardhat test test/NanoHeavyStressSmoke.test.js
+      - name: Run complete Hardhat regression suite
+        run: pnpm exec hardhat test
   deploy:
     if: github.event_name == 'workflow_dispatch' && inputs.network != 'ci'
     needs: test

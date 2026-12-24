@@ -5,9 +5,23 @@ const {ethers}=hre;
 async function deploy(name,...args){const F=await ethers.getContractFactory(name);const c=await F.deploy(...args);await c.waitForDeployment();console.log("deployed",name,await c.getAddress());return c;}
 async function main(){
  const [deployer]=await ethers.getSigners(),env=process.env;
- const required=["NANO_WBNB_ADDRESS","NANO_USDT_ADDRESS","NANO_PANCAKE_ROUTER","NANO_BISWAP_ROUTER","NANO_BNB_USD_FEED","NANO_ADMIN_PROFIT_WALLET"];
- for(const k of required)if(!env[k])throw new Error("Missing environment variable "+k);
- const wbnb=ethers.getAddress(env.NANO_WBNB_ADDRESS),usdt=ethers.getAddress(env.NANO_USDT_ADDRESS),pancake=ethers.getAddress(env.NANO_PANCAKE_ROUTER),biswap=ethers.getAddress(env.NANO_BISWAP_ROUTER),feed=ethers.getAddress(env.NANO_BNB_USD_FEED),admin=ethers.getAddress(env.NANO_ADMIN_PROFIT_WALLET);
+ const local=["hardhat","localhost"].includes(hre.network.name);
+ let wbnb,usdt,usdc,pancake,biswap,feed;
+ const admin=env.NANO_ADMIN_PROFIT_WALLET?ethers.getAddress(env.NANO_ADMIN_PROFIT_WALLET):deployer.address;
+ if(local){
+  wbnb=(await deploy("MockWBNB")).target;
+  usdt=(await deploy("MockERC20","Tether USD","USDT",18)).target;
+  usdc=(await deploy("MockERC20","USD Coin","USDC",18)).target;
+  feed=(await deploy("MockPriceFeed",8,200000000000n)).target; // $2,000/BNB, Chainlink-compatible interface
+  async function localVenue(){const f=await deploy("NanoDexFactory",deployer.address);const r=await deploy("NanoDexRouter",f.target,wbnb);return r.target;}
+  pancake=await localVenue();biswap=await localVenue();
+ }else{
+  const required=["NANO_WBNB_ADDRESS","NANO_USDT_ADDRESS","NANO_PANCAKE_ROUTER","NANO_BISWAP_ROUTER","NANO_BNB_USD_FEED"];
+  for(const k of required)if(!env[k])throw new Error("Missing environment variable "+k);
+  wbnb=ethers.getAddress(env.NANO_WBNB_ADDRESS);usdt=ethers.getAddress(env.NANO_USDT_ADDRESS);
+  pancake=ethers.getAddress(env.NANO_PANCAKE_ROUTER);biswap=ethers.getAddress(env.NANO_BISWAP_ROUTER);feed=ethers.getAddress(env.NANO_BNB_USD_FEED);
+  usdc=env.NANO_USDC_ADDRESS?ethers.getAddress(env.NANO_USDC_ADDRESS):null;
+ }
  const nonce=await deployer.getNonce(),treasuryPred=ethers.getCreateAddress({from:deployer.address,nonce}),nanoPred=ethers.getCreateAddress({from:deployer.address,nonce:nonce+1});
  const treasury=await deploy("NanoTreasurySplitter",admin,nanoPred,usdt);
  if((await treasury.getAddress()).toLowerCase()!==treasuryPred.toLowerCase())throw new Error("Treasury address prediction mismatch");
@@ -17,12 +31,12 @@ async function main(){
  const nanoRouter=await deploy("NanoDexRouter",await factory.getAddress(),wbnb);
  const Adapter=await ethers.getContractFactory("TriDexRouterAdapter");
  const nanoAdapter=await Adapter.deploy(await nanoRouter.getAddress(),await nano.getAddress(),wbnb,await treasury.getAddress(),true);await nanoAdapter.waitForDeployment();
- const pancakeAdapter=await Adapter.deploy(pancake,await nano.getAddress(),wbnb,await treasury.getAddress(),false);await pancakeAdapter.waitForDeployment();
- const biswapAdapter=await Adapter.deploy(biswap,await nano.getAddress(),wbnb,await treasury.getAddress(),false);await biswapAdapter.waitForDeployment();
+ const pancakeAdapter=await Adapter.deploy(pancake,await nano.getAddress(),wbnb,await treasury.getAddress(),local);await pancakeAdapter.waitForDeployment();
+ const biswapAdapter=await Adapter.deploy(biswap,await nano.getAddress(),wbnb,await treasury.getAddress(),local);await biswapAdapter.waitForDeployment();
  await (await treasury.configureValuation(await nanoRouter.getAddress(),wbnb,100)).wait();
  await (await treasury.configureAdapters(await nanoAdapter.getAddress(),await pancakeAdapter.getAddress(),await biswapAdapter.getAddress())).wait();
  await (await factory.setStablecoin(usdt,true)).wait();
- const usdc=env.NANO_USDC_ADDRESS?ethers.getAddress(env.NANO_USDC_ADDRESS):null;if(usdc)await (await factory.setStablecoin(usdc,true)).wait();
+ if(usdc)await (await factory.setStablecoin(usdc,true)).wait();
  const pairs={};
  for(const [key,a,b] of [["nanoWbnb",await nano.getAddress(),wbnb],["wbnbUsdt",wbnb,usdt],["nanoUsdt",await nano.getAddress(),usdt],...(usdc?[["usdtUsdc",usdt,usdc]]:[])]){
   let p=await factory.getPair(a,b);if(p===ethers.ZeroAddress){await (await factory.createPair(a,b)).wait();p=await factory.getPair(a,b);}pairs[key]=p;
@@ -54,7 +68,7 @@ async function main(){
  await (await factory.setPairFeeExempt(pairs.nanoWbnb,mmVault.target,true)).wait();
  await (await factory.setPairFeeExempt(pairs.nanoUsdt,mmVault.target,true)).wait();
  const cex=(env.NANO_CEX_HOT_WALLETS||"").split(",").map(x=>x.trim()).filter(Boolean).map(x=>ethers.getAddress(x));if(cex.length)await (await nano.setTaxExemptBatch(cex,true)).wait();
- const out={chainId:(await ethers.provider.getNetwork()).chainId.toString(),deployer:deployer.address,treasury:treasury.target,nano:nano.target,factory:factory.target,nanoRouter:nanoRouter.target,launchpad:launchpad.target,migrationController:migration.target,tokenLiquidityExecutor:liquidityExecutor.target,aggregator:aggregator.target,ecosystem:{botRouter:botRouter.target,creatorSuite:creatorSuite.target,lens:lens.target,smartOrders:smartOrders.target,arenaStaking:arena.target,rebateAndAsiaHub:rebateHub.target,mmVault:mmVault.target},adapters:{nano:nanoAdapter.target,pancakeswap:pancakeAdapter.target,biswap:biswapAdapter.target},pairs,external:{wbnb,usdt,usdc,priceFeed:feed,adminProfitWallet:admin}};
+ const out={chainId:(await ethers.provider.getNetwork()).chainId.toString(),deployer:deployer.address,treasury:treasury.target,nano:nano.target,factory:factory.target,nanoRouter:nanoRouter.target,launchpad:launchpad.target,migrationController:migration.target,marketReserveVault:await migration.marketReserveVault(),tokenLiquidityExecutor:liquidityExecutor.target,aggregator:aggregator.target,ecosystem:{botRouter:botRouter.target,creatorSuite:creatorSuite.target,lens:lens.target,smartOrders:smartOrders.target,arenaStaking:arena.target,rebateAndAsiaHub:rebateHub.target,mmVault:mmVault.target},adapters:{nano:nanoAdapter.target,pancakeswap:pancakeAdapter.target,biswap:biswapAdapter.target},pairs,external:{wbnb,usdt,usdc,priceFeed:feed,adminProfitWallet:admin},localMocks:local};
  const target=path.resolve(__dirname,"../../frontend/src/config/deployedAddresses.json");fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,JSON.stringify(out,null,2)+"\n");console.log("Deployed addresses written to",target);
  if(env.BSCSCAN_API_KEY){const verify=[[treasury.target,[admin,nanoPred,usdt]],[nano.target,[treasuryPred,ethers.parseEther(env.NANO_TOTAL_SUPPLY||"100000000000")]],[factory.target,[treasury.target]],[nanoRouter.target,[factory.target,wbnb]],[launchpad.target,[treasury.target,feed,[nanoAdapter.target,pancakeAdapter.target,biswapAdapter.target]]],[migration.target,[nano.target,admin,nanoRouter.target,wbnb,feed,[nanoAdapter.target,pancakeAdapter.target,biswapAdapter.target]]]];for(const [address,args] of verify){try{await hre.run("verify:verify",{address,constructorArguments:args});}catch(e){console.warn("Verification pending/failed",address,e.message);}}}
 }

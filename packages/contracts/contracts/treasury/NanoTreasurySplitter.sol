@@ -8,7 +8,7 @@ interface INanoLiquidityAdapter { function addLiquidityFromTreasury(address asse
 interface INanoTreasuryRouter { function getAmountsOut(uint256 amountIn,address[] calldata path) external view returns(uint256[] memory amounts); function swapExactETHForTokens(uint256 amountOutMin,address[] calldata path,address to,uint256 deadline) external payable returns(uint256[] memory amounts); }
 contract NanoTreasurySplitter is Ownable,ReentrancyGuard{
  using SafeERC20 for IERC20;address public adminProfitWallet;address public immutable nanoToken;address public immutable usdt;address public wrappedNative;INanoTreasuryRouter public valuationRouter;address public nanoAdapter;address public pancakeAdapter;address public biswapAdapter;address public nanoMMVault;
- uint256 public thresholdUsdt=25e18;uint256 public slippageBps=100;uint256 private constant BPS=10_000;address public constant DEAD=0x000000000000000000000000000000000000dEaD;
+ uint256 public thresholdUsdt=25e18;uint256 public slippageBps=100;uint256 public constant BPS=10_000;uint256 public constant ADMIN_BPS=4_500;uint256 public constant NANOSWAP_LP_BPS=2_250;uint256 public constant PANCAKESWAP_LP_BPS=1_125;uint256 public constant BISWAP_LP_BPS=1_125;uint256 public constant MMVAULT_BPS=1_000;address public constant DEAD=0x000000000000000000000000000000000000dEaD;
  event FeeNotified(address indexed source,address indexed asset,uint256 amount);event ThresholdSet(uint256 value);event ValuationConfigSet(address indexed router,address indexed wrappedNative,uint256 slippageBps);event MMVaultSet(address indexed vault);event Distributed(uint256 bnbIn,uint256 usdtFromBnb,uint256 usdtTotal,uint256 adminAmount,uint256 nanoAmount,uint256 pancakeAmount,uint256 biswapAmount,uint256 mmVaultAmount);
  constructor(address admin,address nano,address stable) Ownable(msg.sender){require(admin!=address(0)&&nano!=address(0)&&stable!=address(0),"ARGS");adminProfitWallet=admin;nanoToken=nano;usdt=stable;}
  function configureValuation(address router,address wbnb,uint256 slippage) external onlyOwner{require(router.code.length>0&&wbnb!=address(0)&&slippage<=1000,"ARGS");valuationRouter=INanoTreasuryRouter(router);wrappedNative=wbnb;slippageBps=slippage;emit ValuationConfigSet(router,wbnb,slippage);}
@@ -19,7 +19,48 @@ contract NanoTreasurySplitter is Ownable,ReentrancyGuard{
  function notifyFee(address asset,uint256 amount) external{require(msg.sender.code.length>0&&asset!=address(0)&&amount>0,"FEE");emit FeeNotified(msg.sender,asset,amount);}
  function bnbValueUsdt() public view returns(uint256){uint256 bnb=address(this).balance;if(bnb==0)return 0;require(address(valuationRouter)!=address(0)&&wrappedNative!=address(0),"VALUATION");address[] memory p=new address[](2);p[0]=wrappedNative;p[1]=usdt;uint256[] memory q=valuationRouter.getAmountsOut(bnb,p);require(q.length==2,"QUOTE");return q[1];}
  function treasuryValueUsdt() public view returns(uint256){return IERC20(usdt).balanceOf(address(this))+bnbValueUsdt();}
- function distributeTreasury() external nonReentrant{uint256 bnb=address(this).balance;uint256 quoted=bnbValueUsdt();uint256 stable=IERC20(usdt).balanceOf(address(this));require(stable+quoted>=thresholdUsdt,"THRESHOLD");require(nanoAdapter!=address(0)&&pancakeAdapter!=address(0)&&biswapAdapter!=address(0)&&nanoMMVault!=address(0),"CONFIG");uint256 received;if(bnb>0){address[] memory p=new address[](2);p[0]=wrappedNative;p[1]=usdt;uint256 beforeBal=stable;valuationRouter.swapExactETHForTokens{value:bnb}(quoted*(BPS-slippageBps)/BPS,p,address(this),block.timestamp);received=IERC20(usdt).balanceOf(address(this))-beforeBal;}uint256 total=IERC20(usdt).balanceOf(address(this));require(total>=thresholdUsdt,"POST_SWAP_THRESHOLD");uint256 adminAmount=total*45/100;uint256 mmAmount=total*10/100;uint256 lpAmount=total-adminAmount-mmAmount;uint256 nanoAmount=lpAmount/3;uint256 pancakeAmount=lpAmount/3;uint256 biswapAmount=lpAmount-nanoAmount-pancakeAmount;IERC20(usdt).safeTransfer(adminProfitWallet,adminAmount);IERC20(usdt).safeTransfer(nanoMMVault,mmAmount);_add(nanoAdapter,nanoAmount);_add(pancakeAdapter,pancakeAmount);_add(biswapAdapter,biswapAmount);emit Distributed(bnb,received,total,adminAmount,nanoAmount,pancakeAmount,biswapAmount,mmAmount);}
- function _add(address adapter,uint256 amount) private{if(amount==0)return;IERC20(usdt).forceApprove(adapter,amount);(uint256 usedAsset,uint256 usedNano)=INanoLiquidityAdapter(adapter).addLiquidityFromTreasury(usdt,amount,DEAD);require(usedAsset<=amount&&usedNano>0,"LP");IERC20(usdt).forceApprove(adapter,0);}
+ function distributeTreasury() external nonReentrant{
+  uint256 bnb=address(this).balance;
+  uint256 quoted=bnbValueUsdt();
+  uint256 stableBefore=IERC20(usdt).balanceOf(address(this));
+  require(stableBefore+quoted>=thresholdUsdt,"THRESHOLD");
+  require(nanoAdapter!=address(0)&&pancakeAdapter!=address(0)&&biswapAdapter!=address(0)&&nanoMMVault!=address(0),"CONFIG");
+  uint256 received;
+  if(bnb>0){
+   require(address(this).balance==bnb,"BNB_BALANCE_CHANGED");
+   address[] memory p=new address[](2);p[0]=wrappedNative;p[1]=usdt;
+   uint256 minOut=quoted*(BPS-slippageBps)/BPS;
+   valuationRouter.swapExactETHForTokens{value:bnb}(minOut,p,address(this),block.timestamp);
+   require(address(this).balance==0,"BNB_NOT_SPENT");
+   uint256 stableAfterSwap=IERC20(usdt).balanceOf(address(this));
+   require(stableAfterSwap>=stableBefore+minOut,"SWAP_BALANCE");
+   received=stableAfterSwap-stableBefore;
+  }
+  uint256 total=IERC20(usdt).balanceOf(address(this));
+  require(total>=thresholdUsdt,"POST_SWAP_THRESHOLD");
+  uint256 adminAmount=total*ADMIN_BPS/BPS;
+  uint256 nanoAmount=total*NANOSWAP_LP_BPS/BPS;
+  uint256 pancakeAmount=total*PANCAKESWAP_LP_BPS/BPS;
+  uint256 biswapAmount=total*BISWAP_LP_BPS/BPS;
+  uint256 mmAmount=total*MMVAULT_BPS/BPS;
+  uint256 allocated=adminAmount+nanoAmount+pancakeAmount+biswapAmount+mmAmount;
+  adminAmount+=total-allocated; // deterministic rounding dust stays with the admin allocation.
+  IERC20(usdt).safeTransfer(adminProfitWallet,adminAmount);
+  IERC20(usdt).safeTransfer(nanoMMVault,mmAmount);
+  _add(nanoAdapter,nanoAmount);
+  _add(pancakeAdapter,pancakeAmount);
+  _add(biswapAdapter,biswapAmount);
+  require(IERC20(usdt).balanceOf(address(this))==0,"TREASURY_DUST");
+  emit Distributed(bnb,received,total,adminAmount,nanoAmount,pancakeAmount,biswapAmount,mmAmount);
+ }
+ function _add(address adapter,uint256 amount) private{
+  if(amount==0)return;
+  uint256 beforeBalance=IERC20(usdt).balanceOf(address(this));
+  IERC20(usdt).forceApprove(adapter,amount);
+  (uint256 usedAsset,uint256 usedNano)=INanoLiquidityAdapter(adapter).addLiquidityFromTreasury(usdt,amount,DEAD);
+  uint256 afterBalance=IERC20(usdt).balanceOf(address(this));
+  require(usedAsset<=amount&&usedNano>0&&beforeBalance-afterBalance==usedAsset,"LP_BALANCE_MISMATCH");
+  IERC20(usdt).forceApprove(adapter,0);
+ }
  receive() external payable{}
 }

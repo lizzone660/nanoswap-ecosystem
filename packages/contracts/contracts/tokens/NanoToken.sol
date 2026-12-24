@@ -23,9 +23,9 @@ contract NanoToken is ERC20, Ownable, ReentrancyGuard {
 
     string public constant PLATFORM_URL = "https://nanoswapp.netlify.app";
     uint256 public constant INITIAL_SUPPLY = 100_000_000_000 ether;
-    uint256 public constant DEVELOPER_ALLOCATION = 2_000_000_000 ether;
-    uint256 public constant MIGRATION_ALLOCATION = 98_000_000_000 ether;
-    uint256 public constant BURN_FLOOR = 5_000_000_000 ether;
+    uint256 public constant DEVELOPER_ALLOCATION = 5_000_000_000 ether;
+    uint256 public constant MIGRATION_ALLOCATION = 95_000_000_000 ether;
+    uint256 public constant BURN_FLOOR = 8_000_000_000 ether;
     uint256 public constant MAX_TX = INITIAL_SUPPLY / 100;
     uint256 public constant MAX_WALLET = INITIAL_SUPPLY * 2 / 100;
     uint256 public constant LIMIT_DURATION = 24 hours;
@@ -45,7 +45,7 @@ contract NanoToken is ERC20, Ownable, ReentrancyGuard {
     bool public burnCompleted;
     uint256 public txCount;
     uint256 public constant BURN_INTERVAL = 150;
-    uint256 public constant BURN_PER_INTERVAL = 50_000 ether;
+    uint256 public constant BURN_PER_INTERVAL = 500_000 ether;
 
     mapping(address => bool) public taxExempt;
     mapping(address => bool) public protocolContracts;
@@ -80,6 +80,11 @@ contract NanoToken is ERC20, Ownable, ReentrancyGuard {
         protocolContracts[controller] = true;
         taxExempt[controller] = true;
         IERC20(address(this)).safeTransfer(controller, MIGRATION_ALLOCATION);
+        // The controller atomically segregates 92B burn inventory from the 3B market reserve.
+        if (controller.code.length > 0) {
+            (bool initialized,) = controller.call(abi.encodeWithSignature("initializeReserves()"));
+            require(initialized, "RESERVE_INITIALIZATION");
+        }
         emit MigrationControllerSet(controller, MIGRATION_ALLOCATION);
     }
 
@@ -200,7 +205,7 @@ contract NanoToken is ERC20, Ownable, ReentrancyGuard {
         }
         super._update(from, to, value);
 
-        if (dexActivity && from != address(0) && to != address(0) &&
+        if (dexActivity && from != address(0) && to != address(0) && value > 0 &&
             postMigrationEnabled && !burnCompleted) {
             ++txCount;
             if (txCount % BURN_INTERVAL == 0 && totalSupply() > BURN_FLOOR) {

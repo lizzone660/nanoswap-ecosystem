@@ -7,6 +7,58 @@ import "@openzeppelin/contracts/utils/math/Math.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 
+
+interface INanoMarketReserveVault {
+    function initializeBuckets(uint256 liquidity, uint256 stabilization, uint256 rewards) external;
+    function liquidityRemaining() external view returns (uint256);
+    function stabilizationRemaining() external view returns (uint256);
+    function rewardsRemaining() external view returns (uint256);
+    function releaseLiquidity(address recipient, uint256 amount) external;
+    function creditLiquidity(uint256 amount) external;
+    function releaseStabilization(address recipient, uint256 amount) external;
+    function releaseRewards(address recipient) external returns (uint256);
+}
+
+/// @dev Separates the 3B market allocation from the controller's non-spendable 92B burn inventory.
+contract NanoMarketReserveVault {
+    using SafeERC20 for IERC20;
+    IERC20 public immutable nano;
+    address public immutable controller;
+    uint256 public liquidityRemaining;
+    uint256 public stabilizationRemaining;
+    uint256 public rewardsRemaining;
+    bool public initialized;
+    event BucketsInitialized(uint256 liquidity, uint256 stabilization, uint256 rewards);
+    event ReserveReleased(uint8 indexed bucket, address indexed recipient, uint256 amount);
+    modifier onlyController() { require(msg.sender == controller, "CONTROLLER_ONLY"); _; }
+    constructor(address token, address controller_) {
+        require(token != address(0) && controller_ != address(0), "ARGS");
+        nano = IERC20(token); controller = controller_;
+    }
+    function initializeBuckets(uint256 liquidity, uint256 stabilization, uint256 rewards) external onlyController {
+        require(!initialized && liquidity + stabilization + rewards == 3_000_000_000 ether, "BUCKETS");
+        require(nano.balanceOf(address(this)) >= liquidity + stabilization + rewards, "INVENTORY");
+        initialized = true; liquidityRemaining = liquidity; stabilizationRemaining = stabilization; rewardsRemaining = rewards;
+        emit BucketsInitialized(liquidity, stabilization, rewards);
+    }
+    function releaseLiquidity(address recipient, uint256 amount) external onlyController {
+        require(initialized && recipient != address(0) && amount > 0 && amount <= liquidityRemaining, "LIQUIDITY_RESERVE");
+        liquidityRemaining -= amount; nano.safeTransfer(recipient, amount); emit ReserveReleased(0, recipient, amount);
+    }
+    function creditLiquidity(uint256 amount) external onlyController {
+        require(initialized && amount > 0 && nano.balanceOf(address(this)) >= liquidityRemaining + stabilizationRemaining + rewardsRemaining + amount, "LIQUIDITY_CREDIT");
+        liquidityRemaining += amount;
+    }
+    function releaseStabilization(address recipient, uint256 amount) external onlyController {
+        require(initialized && recipient != address(0) && amount > 0 && amount <= stabilizationRemaining, "STABILIZATION_RESERVE");
+        stabilizationRemaining -= amount; nano.safeTransfer(recipient, amount); emit ReserveReleased(1, recipient, amount);
+    }
+    function releaseRewards(address recipient) external onlyController returns (uint256 amount) {
+        require(initialized && recipient != address(0) && rewardsRemaining > 0, "REWARDS_RESERVE");
+        amount = rewardsRemaining; rewardsRemaining = 0; nano.safeTransfer(recipient, amount); emit ReserveReleased(2, recipient, amount);
+    }
+}
+
 interface INanoMigrationFeed {
     function latestRoundData() external view returns (uint80, int256, uint256, uint256, uint80);
     function decimals() external view returns (uint8);
@@ -41,8 +93,11 @@ contract NanoMigrationController is Ownable, ReentrancyGuard {
     uint256 public constant TARGET_USD = 51_000 ether;
     uint256 public constant VENUE_BNB_USD = 17_000 ether;
     uint256 public constant VENUE_NANO_USD = 17_000 ether;
-    uint256 public constant BURN_RESERVE = 95_000_000_000 ether;
-    uint256 public constant REWARD_RESERVE = 1_000_000_000 ether;
+    uint256 public constant BURN_RESERVE = 92_000_000_000 ether;
+    uint256 public constant LIQUIDITY_RESERVE = 1_500_000_000 ether;
+    uint256 public constant STABILIZATION_RESERVE = 1_000_000_000 ether;
+    uint256 public constant REWARD_RESERVE = 500_000_000 ether;
+    uint256 public constant MARKET_RESERVE = 3_000_000_000 ether;
     uint256 public constant FEE_BPS = 100;
     uint256 public constant FEE_PAYOUT_USD = 10 ether;
     uint256 public constant TWAP_WINDOW = 1 hours;
@@ -60,8 +115,10 @@ contract NanoMigrationController is Ownable, ReentrancyGuard {
     address[3] public adapters;
 
     uint256 public virtualBnbReserve = 1 ether;
-    // Only 3B NANO is exposed to curve sales; the remaining 95B is reserved for the fixed burn path.
-    uint256 public virtualNanoReserve = 3_000_000_000 ether;
+    // The curve and three graduation pools share only the dedicated 1.5B liquidity bucket.
+    uint256 public virtualNanoReserve = LIQUIDITY_RESERVE;
+    address public immutable marketReserveVault;
+    bool public reservesInitialized;
     uint256 public reserveWei;
     uint256 public pendingCurveFees;
     uint256 public marketReserve;
@@ -89,6 +146,7 @@ contract NanoMigrationController is Ownable, ReentrancyGuard {
     constructor(address token, address developer, address router, address wrappedNative, address feed, address[3] memory venueAdapters) Ownable(msg.sender) {
         require(token != address(0) && developer != address(0) && router != address(0) && wrappedNative != address(0) && feed != address(0), "ARGS");
         nano = token;
+        marketReserveVault = address(new NanoMarketReserveVault(token, address(this)));
         developerWallet = developer;
         nanoRouter = router;
         wbnb = wrappedNative;
@@ -97,12 +155,23 @@ contract NanoMigrationController is Ownable, ReentrancyGuard {
         adapters = venueAdapters;
     }
 
+    /// @notice Called atomically by NanoToken after the 95B controller allocation arrives.
+    function initializeReserves() external {
+        require(msg.sender == nano && !reservesInitialized, "TOKEN_ONLY_OR_INITIALIZED");
+        require(IERC20(nano).balanceOf(address(this)) == BURN_RESERVE + MARKET_RESERVE, "SUPPLY_ALLOCATION");
+        IERC20(nano).safeTransfer(marketReserveVault, MARKET_RESERVE);
+        INanoMarketReserveVault(marketReserveVault).initializeBuckets(LIQUIDITY_RESERVE, STABILIZATION_RESERVE, REWARD_RESERVE);
+        reservesInitialized = true;
+        marketReserve = STABILIZATION_RESERVE;
+        if (rewardsHub != address(0)) _fundRewardsHub();
+    }
+
     function setRewardsHub(address hub) external onlyOwner {
         require(hub != address(0) && hub.code.length > 0, "REWARDS_HUB");
         require(!rewardsVaultFunded || hub == rewardsHub, "REWARDS_ALREADY_FUNDED");
         rewardsHub = hub;
         emit RewardsHubSet(hub);
-        if (INanoMigrationToken(nano).burnCompleted()) _fundRewardsHub();
+        if (reservesInitialized) _fundRewardsHub();
     }
 
     function onBurnCompleted() external {
@@ -111,15 +180,12 @@ contract NanoMigrationController is Ownable, ReentrancyGuard {
     }
 
     function _fundRewardsHub() private {
-        if (rewardsHub == address(0)) return;
+        if (rewardsHub == address(0) || !reservesInitialized) return;
         if (rewardsVaultFunded) return;
-        uint256 balance = IERC20(nano).balanceOf(address(this));
-        require(balance >= REWARD_RESERVE, "REWARD_RESERVE_SHORT");
-        uint256 amount = REWARD_RESERVE;
-        IERC20(nano).safeTransfer(rewardsHub, amount);
+        uint256 amount = INanoMarketReserveVault(marketReserveVault).releaseRewards(rewardsHub);
+        require(amount == REWARD_RESERVE, "REWARD_RESERVE_SHORT");
         INanoRewardsHub(rewardsHub).notifyRewardsFunded(amount);
         rewardsVaultFunded = true;
-        marketReserve = IERC20(nano).balanceOf(address(this));
         emit RewardsVaultFunded(rewardsHub, amount);
     }
 
@@ -142,12 +208,12 @@ contract NanoMigrationController is Ownable, ReentrancyGuard {
         uint256 target = targetBnbWei();
         require(reserveWei + netBnb <= target, "BUY_EXCEEDS_GRADUATION");
         nanoOut = quoteBuy(netBnb);
-        require(nanoOut > 0 && nanoOut >= minNanoOut && IERC20(nano).balanceOf(address(this)) >= nanoOut, "MIN_OUT_OR_INVENTORY");
+        require(nanoOut > 0 && nanoOut >= minNanoOut && nanoOut <= INanoMarketReserveVault(marketReserveVault).liquidityRemaining(), "MIN_OUT_OR_INVENTORY");
         virtualBnbReserve += netBnb;
         virtualNanoReserve -= nanoOut;
         reserveWei += netBnb;
         pendingCurveFees += fee;
-        IERC20(nano).safeTransfer(msg.sender, nanoOut);
+        INanoMarketReserveVault(marketReserveVault).releaseLiquidity(msg.sender, nanoOut);
         _payCurveFeesIfReady();
         emit Bought(msg.sender, msg.value, nanoOut, fee);
         if (reserveWei >= targetBnbWei()) _graduate();
@@ -159,6 +225,8 @@ contract NanoMigrationController is Ownable, ReentrancyGuard {
         IERC20(nano).safeTransferFrom(msg.sender, address(this), nanoAmount);
         uint256 received = IERC20(nano).balanceOf(address(this)) - beforeBalance;
         require(received > 0, "ZERO_INPUT");
+        IERC20(nano).safeTransfer(marketReserveVault, received);
+        INanoMarketReserveVault(marketReserveVault).creditLiquidity(received);
         uint256 grossBnb = quoteSell(received);
         uint256 fee = Math.mulDiv(grossBnb, FEE_BPS, BPS);
         bnbOut = grossBnb - fee;
@@ -182,16 +250,17 @@ contract NanoMigrationController is Ownable, ReentrancyGuard {
         require(nanoPriceUsdE18 > 0, "NANO_PRICE_ZERO");
         uint256 nanoPerVenue = Math.mulDiv(VENUE_NANO_USD, 1 ether, nanoPriceUsdE18);
         require(reserveWei >= bnbPerVenue * 3, "BNB_RESERVE_SHORT");
-        require(IERC20(nano).balanceOf(address(this)) >= nanoPerVenue * 3, "NANO_RESERVE_SHORT");
+        require(nanoPerVenue * 3 <= INanoMarketReserveVault(marketReserveVault).liquidityRemaining(), "NANO_RESERVE_SHORT");
 
         graduated = true;
+        INanoMarketReserveVault(marketReserveVault).releaseLiquidity(address(this), nanoPerVenue * 3);
         for (uint256 i; i < 3; ++i) {
             IERC20(nano).forceApprove(adapters[i], nanoPerVenue);
             INanoMigrationAdapter(adapters[i]).addLiquidityNative{value: bnbPerVenue}(nano, nanoPerVenue, DEAD);
             IERC20(nano).forceApprove(adapters[i], 0);
         }
         reserveWei -= bnbPerVenue * 3;
-        marketReserve = IERC20(nano).balanceOf(address(this));
+        marketReserve = INanoMarketReserveVault(marketReserveVault).stabilizationRemaining();
         INanoMigrationToken(nano).enablePostMigration();
         referencePrice = _spotPriceBnbPerNano();
         require(referencePrice > 0, "PAIR_PRICE_MISSING");
@@ -238,12 +307,9 @@ contract NanoMigrationController is Ownable, ReentrancyGuard {
         (uint112 r0, uint112 r1,) = p.getReserves();
         uint256 nanoReserve = p.token0() == nano ? uint256(r0) : uint256(r1);
         uint256 cap = Math.mulDiv(nanoReserve, MAX_POOL_SELL_BPS, BPS);
-        uint256 vaultBalance = IERC20(nano).balanceOf(address(this));
-        uint256 protectedVault = BURN_RESERVE + REWARD_RESERVE;
-        uint256 spendableAboveBurnReserve = vaultBalance > protectedVault ? vaultBalance - protectedVault : 0;
         nanoSold = marketReserve < cap ? marketReserve : cap;
-        if (nanoSold > spendableAboveBurnReserve) nanoSold = spendableAboveBurnReserve;
-        require(nanoSold > 0, "ZERO_STABILIZE_AMOUNT");
+        require(nanoSold > 0 && nanoSold <= INanoMarketReserveVault(marketReserveVault).stabilizationRemaining(), "ZERO_STABILIZE_AMOUNT");
+        INanoMarketReserveVault(marketReserveVault).releaseStabilization(address(this), nanoSold);
         address[] memory path = new address[](2);
         path[0] = nano;
         path[1] = wbnb;
@@ -255,7 +321,7 @@ contract NanoMigrationController is Ownable, ReentrancyGuard {
         INanoWrappedNative(wbnb).withdraw(bnbReceived);
         (bool ok,) = payable(developerWallet).call{value: bnbReceived}("");
         require(ok, "STABILIZE_PAYOUT");
-        marketReserve = IERC20(nano).balanceOf(address(this));
+        marketReserve = INanoMarketReserveVault(marketReserveVault).stabilizationRemaining();
         referencePrice = twap;
         lastStabilizationAt = block.timestamp;
         twapStartAt = block.timestamp;

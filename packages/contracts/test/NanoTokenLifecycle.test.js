@@ -16,13 +16,13 @@ describe("NanoTokenLifecycle — Milestone 2.5", function () {
     [owner, buyer, seller, treasury, cex, externalPair] = await ethers.getSigners();
   });
 
-  it("mints exactly 100B NANO with 2B developer allocation and 98B migration reserve", async () => {
+  it("mints exactly 100B NANO with 5B developer allocation and 95B migration allocation", async () => {
     const token = await deploy("NanoToken", treasury.address, E("1000"));
     expect(await token.totalSupply()).eq(E("100000000000"));
-    expect(await token.balanceOf(owner.address)).eq(E("2000000000"));
-    expect(await token.balanceOf(await token.getAddress())).eq(E("98000000000"));
+    expect(await token.balanceOf(owner.address)).eq(E("5000000000"));
+    expect(await token.balanceOf(await token.getAddress())).eq(E("95000000000"));
     await token.setMigrationController(buyer.address);
-    expect(await token.balanceOf(buyer.address)).eq(E("98000000000"));
+    expect(await token.balanceOf(buyer.address)).eq(E("95000000000"));
     expect(await token.balanceOf(await token.getAddress())).eq(0n);
   });
 
@@ -74,9 +74,9 @@ describe("NanoTokenLifecycle — Milestone 2.5", function () {
     await token.connect(buyer).transfer(cex.address, E("1"));
     expect(await token.balanceOf(treasury.address)).eq(E("3.64"));
     expect(await token.balanceOf(mmVault.address)).eq(E("1"));
-    expect(await token.balanceOf(seller.address)).eq(E("98000000001"));
+    expect(await token.balanceOf(seller.address)).eq(E("95000000001"));
     expect(await token.balanceOf(cex.address)).eq(E("1"));
-    expect(await token.balanceOf(owner.address)).eq(E("1999999000"));
+    expect(await token.balanceOf(owner.address)).eq(E("4999999000"));
   });
 
   it("caps the 40% auto-liquidity swapback input at 0.25% of the pair token reserve", async () => {
@@ -101,21 +101,23 @@ describe("NanoTokenLifecycle — Milestone 2.5", function () {
     expect(await pair.balanceOf(DEAD)).gt(lpBefore);
   });
 
-  it("burns exactly 50,000 NANO from the vault after every 150 external DEX transfers", async () => {
+  it("burns exactly 500,000 NANO from the burn reserve after every 150 external DEX transfers", async () => {
     const token = await deploy("NanoToken", treasury.address, E("1"));
     await token.setMigrationController(owner.address);
     await token.enablePostMigration();
     await token.setExternalDexPair(externalPair.address, true);
     await token.transfer(buyer.address, E("10000000000"));
     await token.setExternalDexPair(externalPair.address, true);
+    await token.connect(buyer).transfer(externalPair.address, 0);
+    expect(await token.txCount()).eq(0n);
     for (let i = 0; i < 150; i++) {
       await token.connect(buyer).transfer(externalPair.address, E("1"));
     }
     expect(await token.txCount()).eq(150n);
-    expect(await token.totalSupply()).eq(E("99999950000"));
-    expect(await token.balanceOf(owner.address)).eq(E("89999950000"));
+    expect(await token.totalSupply()).eq(E("99999500000"));
+    expect(await token.balanceOf(owner.address)).eq(E("89999500000"));
     expect(await token.burnCompleted()).eq(false);
-    expect(await token.BURN_FLOOR()).eq(E("5000000000"));
+    expect(await token.BURN_FLOOR()).eq(E("8000000000"));
   });
 
   it("exposes a single oracle-normalized migration snapshot and pays curve fees once they exceed $10", async () => {
@@ -157,10 +159,18 @@ describe("NanoTokenLifecycle — Milestone 2.5", function () {
     await controller.connect(buyer).buy(0, { value: gross });
     expect(await controller.graduated()).eq(true);
     expect(await token.postMigrationEnabled()).eq(true);
-    expect(await controller.marketReserve()).gt(E("96000000000"));
-    expect(await token.balanceOf(await controller.getAddress())).gte(E("96000000000"));
-    expect(await controller.BURN_RESERVE()).eq(E("95000000000"));
-    expect(await controller.REWARD_RESERVE()).eq(E("1000000000"));
+    expect(await controller.marketReserve()).eq(E("1000000000"));
+    expect(await token.balanceOf(await controller.getAddress())).eq(E("92000000000"));
+    expect(await controller.BURN_RESERVE()).eq(E("92000000000"));
+    expect(await controller.REWARD_RESERVE()).eq(E("500000000"));
+    expect(await controller.LIQUIDITY_RESERVE()).eq(E("1500000000"));
+    expect(await controller.STABILIZATION_RESERVE()).eq(E("1000000000"));
+    expect(await controller.MARKET_RESERVE()).eq(E("3000000000"));
+    const vaultAddress = await controller.marketReserveVault();
+    const vault = await ethers.getContractAt("NanoMarketReserveVault", vaultAddress);
+    expect(await vault.liquidityRemaining()).eq(E("1500000000"));
+    expect(await vault.stabilizationRemaining()).eq(E("1000000000"));
+    expect(await vault.rewardsRemaining()).eq(E("500000000"));
     expect(await controller.VENUE_BNB_USD()).eq(E("17000"));
     expect(await controller.VENUE_NANO_USD()).eq(E("17000"));
     for (const venue of venues) {

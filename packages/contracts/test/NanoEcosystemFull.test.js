@@ -1,7 +1,7 @@
 const {expect}=require("chai");
 const {ethers}=require("hardhat");
 const E=ethers.parseEther;
-describe("NanoEcosystemFull ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ Batch A/B integration",function(){
+describe("NanoEcosystemFull ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ¢ÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂÃÂ Batch A/B integration",function(){
  let owner,alice,bob,treasury,nano,wbnb,feed,factory,router,hub,arena,smart,mm,sink;
  async function deploy(name,...args){const F=await ethers.getContractFactory(name);const c=await F.deploy(...args);await c.waitForDeployment();return c;}
  beforeEach(async function(){
@@ -30,7 +30,7 @@ describe("NanoEcosystemFull ÃÂÃÂÃÂÃÂÃÂÃÂÃ
    await factory.createPair(await wbnb.getAddress(),await nano.getAddress());
    const pair=await factory.getPair(await wbnb.getAddress(),await nano.getAddress());const p=await ethers.getContractAt("NanoDexPair",pair);
    await wbnb.deposit({value:E("1000")});await wbnb.transfer(pair,E("1000"));await nano.transfer(pair,E("1000000"));await p.mint(owner.address);
-   await hub.setRewardReserveSource(owner.address);await nano.transfer(await hub.getAddress(),E("1000000000"));await hub.notifyRewardsFunded(E("1000000000"));
+   await hub.setRewardReserveSource(owner.address);await nano.transfer(await hub.getAddress(),E("500000000"));await hub.notifyRewardsFunded(E("500000000"));
    await wbnb.connect(alice).deposit({value:E("84")});await wbnb.connect(alice).approve(await hub.getAddress(),E("84"));
    await hub.connect(alice).rebateSwap(E("84"),1,[await wbnb.getAddress(),await nano.getAddress()],(await ethers.provider.getBlock("latest")).timestamp+120);
    expect(await hub.hasSwappedOnNanoSwap(alice.address)).eq(true);
@@ -38,7 +38,7 @@ describe("NanoEcosystemFull ÃÂÃÂÃÂÃÂÃÂÃÂÃ
    expect(await hub.volumeUsdE8(alice.address,epoch)).gte(5_000_000_000_000n);
    const before=await nano.balanceOf(alice.address);await hub.connect(alice).claimHoldingBonus(epoch);
    expect(await nano.balanceOf(alice.address)-before).eq(E("500"));
-   expect(await hub.rewardReserveRemaining()).eq(E("999999500"));
+   expect(await hub.rewardReserveRemaining()).eq(E("499999500"));
    const usdt=await deploy("MockERC20","USDT","USDT",18),usdc=await deploy("MockERC20","USDC","USDC",18);
    await factory.setStablecoin(await usdt.getAddress(),true);await factory.setStablecoin(await usdc.getAddress(),true);
    await usdt.approve(await router.getAddress(),E("100"));await usdc.approve(await router.getAddress(),E("100"));await router.addLiquidity(await usdt.getAddress(),await usdc.getAddress(),E("100"),E("100"),owner.address);const stablePair=await factory.getPair(await usdt.getAddress(),await usdc.getAddress());
