@@ -36,7 +36,7 @@ describe("NanoHeavyStressSmoke — balanced 100B supply and tri-DEX economics", 
       venues.push({ factory, router, adapter });
     }
     const controller = await deploy("NanoMigrationController", await nano.getAddress(), owner.address, await venues[0].router.getAddress(), await wbnb.getAddress(), await feed.getAddress(), adapters);
-    await nano.setTaxExemptBatch(adapters, true);
+    await nano.setTaxExemptBatch([...adapters, await feeSink.getAddress()], true);
     await nano.setMigrationController(await controller.getAddress());
     return { feed, nano, wbnb, adapters, venues, controller };
   }
@@ -171,7 +171,7 @@ describe("NanoHeavyStressSmoke — balanced 100B supply and tri-DEX economics", 
         }
       }
     }
-    expect(await nano.txCount()).eq(452n); // one price-spike transfer + one stabilization sell + 450 buy transfers
+    expect(await nano.txCount()).eq(453n); // price spike + stabilization sell + NANO pair-fee settlement + 450 buy transfers
     expect(supplyBeforeSwaps - await nano.totalSupply()).eq(E("1500000"));
     expect(await nano.balanceOf(await controller.getAddress())).eq(E("91998500000"));
     expect(await nano.BURN_FLOOR()).eq(E("8000000000"));
