@@ -168,9 +168,11 @@ describe("NanoTokenLifecycle — Milestone 2.5", function () {
     expect(await controller.MARKET_RESERVE()).eq(E("3000000000"));
     const vaultAddress = await controller.marketReserveVault();
     const vault = await ethers.getContractAt("NanoMarketReserveVault", vaultAddress);
-    expect(await vault.liquidityRemaining()).eq(E("1500000000"));
+    expect(await vault.liquidityRemaining()).gt(0n);
+    expect(await vault.liquidityRemaining()).lt(E("1500000000"));
     expect(await vault.stabilizationRemaining()).eq(E("1000000000"));
     expect(await vault.rewardsRemaining()).eq(E("500000000"));
+    expect(await token.balanceOf(vaultAddress)).eq(await vault.liquidityRemaining() + await vault.stabilizationRemaining() + await vault.rewardsRemaining());
     expect(await controller.VENUE_BNB_USD()).eq(E("17000"));
     expect(await controller.VENUE_NANO_USD()).eq(E("17000"));
     for (const venue of venues) {

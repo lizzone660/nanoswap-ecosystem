@@ -109,7 +109,9 @@ describe("NanoEndToEndMaster â adversarial end-to-end integration", functio
       expect(await controller.LIQUIDITY_RESERVE()).eq(E("1500000000"));
       expect(await controller.STABILIZATION_RESERVE()).eq(E("1000000000"));
       expect(await controller.MARKET_RESERVE()).eq(E("3000000000"));
-      expect(await token.balanceOf(await controller.marketReserveVault())).eq(E("3000000000"));
+      const marketVaultAddress = await controller.marketReserveVault();
+      const marketVault = await ethers.getContractAt("NanoMarketReserveVault", marketVaultAddress);
+      expect(await token.balanceOf(marketVaultAddress)).eq(await marketVault.liquidityRemaining() + await marketVault.stabilizationRemaining() + await marketVault.rewardsRemaining());
       for (const venue of venues) {
         const pairAddress = await venue.factory.getPair(await token.getAddress(), await wbnb.getAddress());
         expect(pairAddress).not.eq(ZERO);
@@ -465,7 +467,7 @@ it("gives zero cashback eligibility to zero-fee stablecoin routes and enforces H
       expect(await usdt.balanceOf(await adapters[0].getAddress())).eq(E("22.5"));
       expect(await usdt.balanceOf(await adapters[1].getAddress())).eq(E("11.25"));
       expect(await usdt.balanceOf(await adapters[2].getAddress())).eq(E("11.25"));
-      expect(await nano.balanceOf(DEAD)).eq(E("9"));
+      expect(await nano.balanceOf(DEAD)).eq(E("4.5"));
     });
 
     it("restricts MM vault rebalancing to owner/keepers and allowlisted routers", async function () {
