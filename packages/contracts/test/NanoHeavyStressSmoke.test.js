@@ -25,10 +25,11 @@ describe("NanoHeavyStressSmoke — balanced 100B supply and tri-DEX economics", 
     const feed = await deploy("NanoMigrationMockPriceFeed", 8, 10_000_000_000_000n); // $100,000 / BNB
     const nano = await deploy("NanoToken", treasury.address, 0);
     const wbnb = await deploy("MockWBNB");
+    const feeSink = await deploy("MockFeeSink");
     const adapters = [];
     const venues = [];
     for (let i = 0; i < 3; i++) {
-      const factory = await deploy("NanoDexFactory", treasury.address);
+      const factory = await deploy("NanoDexFactory", await feeSink.getAddress());
       const router = await deploy("NanoDexRouter", await factory.getAddress(), await wbnb.getAddress());
       const adapter = await deploy("TriDexRouterAdapter", await router.getAddress(), await nano.getAddress(), await wbnb.getAddress(), treasury.address, true);
       adapters.push(await adapter.getAddress());
@@ -213,6 +214,7 @@ describe("NanoHeavyStressSmoke — balanced 100B supply and tri-DEX economics", 
     await nano.approve(await router.getAddress(), E("1000000"));
     await wbnb.approve(await router.getAddress(), E("100"));
     await router.addLiquidity(await wbnb.getAddress(), await nano.getAddress(), E("100"), E("1000000"), owner.address);
+    await wbnb.deposit({ value: E("0.5") });
     await wbnb.transfer(alice.address, E("0.5"));
     await wbnb.connect(alice).approve(await hub.getAddress(), E("0.5"));
     const deadline = BigInt((await ethers.provider.getBlock("latest")).timestamp + 3600);

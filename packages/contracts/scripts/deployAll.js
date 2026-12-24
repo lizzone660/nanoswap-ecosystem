@@ -13,7 +13,7 @@ async function main(){
   usdt=(await deploy("MockERC20","Tether USD","USDT",18)).target;
   usdc=(await deploy("MockERC20","USD Coin","USDC",18)).target;
   feed=(await deploy("MockPriceFeed",8,200000000000n)).target; // $2,000/BNB, Chainlink-compatible interface
-  async function localVenue(){const f=await deploy("NanoDexFactory",deployer.address);const r=await deploy("NanoDexRouter",f.target,wbnb);return r.target;}
+  async function localVenue(){const feeSink=await deploy("MockFeeSink");const f=await deploy("NanoDexFactory",feeSink.target);const r=await deploy("NanoDexRouter",f.target,wbnb);return r.target;}
   pancake=await localVenue();biswap=await localVenue();
  }else{
   const required=["NANO_WBNB_ADDRESS","NANO_USDT_ADDRESS","NANO_PANCAKE_ROUTER","NANO_BISWAP_ROUTER","NANO_BNB_USD_FEED"];
