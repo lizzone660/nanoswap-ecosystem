@@ -26,7 +26,7 @@ describe("NanoEcosystemFull ÃÂÃÂÃÂÃÂÃÂÃÂÃ
   const before=await c.balanceOf(alice.address);await router.connect(alice).swapExactTokensForTokens(E("1"),1,path,alice.address,(await ethers.provider.getBlock("latest")).timestamp+120);
   expect(await c.balanceOf(alice.address)).to.be.gt(before);
  });
-   it("records daily fee-bearing volume and pays the fixed 500 NANO holding bonus at $50K",async function(){
+   it("records daily fee-bearing volume and pays the fixed 100 NANO holding bonus at $50K",async function(){
    await factory.createPair(await wbnb.getAddress(),await nano.getAddress());
    const pair=await factory.getPair(await wbnb.getAddress(),await nano.getAddress());const p=await ethers.getContractAt("NanoDexPair",pair);
    await wbnb.deposit({value:E("1000")});await wbnb.transfer(pair,E("1000"));await nano.transfer(pair,E("1000000"));await p.mint(owner.address);
@@ -37,8 +37,8 @@ describe("NanoEcosystemFull ÃÂÃÂÃÂÃÂÃÂÃÂÃ
    const epoch=BigInt(Math.floor((await ethers.provider.getBlock("latest")).timestamp/86400));
    expect(await hub.volumeUsdE8(alice.address,epoch)).gte(5_000_000_000_000n);
    const before=await nano.balanceOf(alice.address);await hub.connect(alice).claimHoldingBonus(epoch);
-   expect(await nano.balanceOf(alice.address)-before).eq(E("500"));
-   expect(await hub.rewardReserveRemaining()).eq(E("499999500"));
+   expect(await nano.balanceOf(alice.address)-before).eq(E("100"));
+   expect(await hub.rewardReserveRemaining()).eq(E("499999900"));
    const usdt=await deploy("MockERC20","USDT","USDT",18),usdc=await deploy("MockERC20","USDC","USDC",18);
    await factory.setStablecoin(await usdt.getAddress(),true);await factory.setStablecoin(await usdc.getAddress(),true);
    await usdt.approve(await router.getAddress(),E("100"));await usdc.approve(await router.getAddress(),E("100"));await router.addLiquidity(await usdt.getAddress(),await usdc.getAddress(),E("100"),E("100"),owner.address);const stablePair=await factory.getPair(await usdt.getAddress(),await usdc.getAddress());

@@ -156,18 +156,18 @@ describe("NanoEndToEndMaster â adversarial end-to-end integration", functio
   });
 
   describe("C. Anti-bot controls, exemptions, tax accounting and swapback guardrails", function () {
-    it("enforces 1% MaxTx / 2% MaxWallet until the exact 24-hour window expires", async function () {
+    it("enforces permanent 2% MaxTx / 2% MaxWallet after launch", async function () {
       const token = await deploy("NanoToken", treasury.address, 0);
       await token.setMigrationController(owner.address);
       await token.transfer(alice.address, E("3000000000"));
       await token.setTradingLaunched();
-      await expect(token.connect(alice).transfer(bob.address, E("1000000001"))).revertedWith("MAX_TX");
+      await expect(token.connect(alice).transfer(bob.address, E("2000000001"))).revertedWith("MAX_TX");
       await token.connect(alice).transfer(bob.address, E("1000000000"));
       await token.connect(alice).transfer(bob.address, E("1000000000"));
       await expect(token.connect(alice).transfer(bob.address, E("1"))).revertedWith("MAX_WALLET");
-      await time.increase(24 * 3600 + 1);
-      await token.connect(alice).transfer(bob.address, E("1"));
-      expect(await token.balanceOf(bob.address)).eq(E("2000000001"));
+      await time.increase(26 * 3600 * 24);
+      await expect(token.connect(owner).transfer(bob.address, E("1"))).revertedWith("MAX_WALLET");
+      expect(await token.balanceOf(bob.address)).eq(E("2000000000"));
     });
 
         it("charges 0.8% on NanoSwap and external DEX buys/sells while keeping CEX wallets exempt", async function () {
@@ -395,7 +395,7 @@ it("caps swapback at 0.25% of pool reserve and rejects invalid pairs, over-impac
       return { sink, feed, nano, wbnb, factory, router, hub, pair };
     }
 
-        it("requires $50K fee-bearing volume per daily epoch and pays a fixed 500 NANO holding bonus", async function () {
+        it("requires $50K fee-bearing volume per daily epoch and pays a fixed 100 NANO holding bonus", async function () {
       const { nano, wbnb, hub } = await hubFixture();
       await wbnb.deposit({ value: E("50") });
       await wbnb.transfer(alice.address, E("30"));
@@ -407,8 +407,8 @@ it("caps swapback at 0.25% of pool reserve and rejects invalid pairs, over-impac
       expect(await hub.rebateNano(alice.address, epoch)).gt(0n);
       const before = await nano.balanceOf(alice.address);
       await hub.connect(alice).claimHoldingBonus(epoch);
-      expect(await nano.balanceOf(alice.address) - before).eq(E("500"));
-      expect(await hub.rewardReserveRemaining()).eq(E("499999500"));
+      expect(await nano.balanceOf(alice.address) - before).eq(E("100"));
+      expect(await hub.rewardReserveRemaining()).eq(E("499999900"));
       await expect(hub.connect(alice).claimHoldingBonus(epoch)).revertedWith("BUCKET");
     });
 
