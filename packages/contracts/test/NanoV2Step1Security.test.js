@@ -106,7 +106,8 @@ describe("NanoSwap V2 Step 1 — permanent anti-dump and execution protections",
     const beforeFee = await wbnb.balanceOf(await sink.getAddress());
     const current = await ethers.provider.getBlockNumber();
     await bot.connect(alice).stealthSwap(await wbnb.getAddress(), amount, quote[1], path, current + 1);
-    expect(await wbnb.balanceOf(await sink.getAddress()) - beforeFee).eq(fee);
+    const pairFee = net * 10n / 10_000n;
+    expect(await wbnb.balanceOf(await sink.getAddress()) - beforeFee).eq(fee + pairFee);
     await expect(bot.connect(alice).stealthSwap(await wbnb.getAddress(), amount, quote[1], path, current + 1)).revertedWith("STEALTH_BLOCK");
   });
 
