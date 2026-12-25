@@ -54,6 +54,7 @@ async function main(){
  await (await nano.setAutoLiquidityExecutor(liquidityExecutor.target)).wait();
  const botRouter=await deploy("NanoBotRouter",nanoRouter.target,treasury.target);
  const creatorSuite=await deploy("NanoCreatorSuite",launchpad.target,treasury.target);
+ await (await factory.setTraderExempt(botRouter.target,true)).wait();
  const lens=await deploy("NanoLens",nano.target,nanoRouter.target,pancake,biswap,ethers.ZeroAddress);
  await (await lens.configureAuthoritativeSources(launchpad.target,migration.target)).wait();
  const smartOrders=await deploy("NanoSmartOrders",treasury.target,feed,nano.target,wbnb,nanoRouter.target);
@@ -67,6 +68,7 @@ async function main(){
  await (await nano.setTaxExemptBatch([rebateHub.target,mmVault.target],true)).wait();
  await (await factory.setPairFeeExempt(pairs.nanoWbnb,mmVault.target,true)).wait();
  await (await factory.setPairFeeExempt(pairs.nanoUsdt,mmVault.target,true)).wait();
+ await (await nano.setTradingLaunched()).wait();
  const cex=(env.NANO_CEX_HOT_WALLETS||"").split(",").map(x=>x.trim()).filter(Boolean).map(x=>ethers.getAddress(x));if(cex.length)await (await nano.setTaxExemptBatch(cex,true)).wait();
  const out={chainId:(await ethers.provider.getNetwork()).chainId.toString(),deployer:deployer.address,treasury:treasury.target,nano:nano.target,factory:factory.target,nanoRouter:nanoRouter.target,launchpad:launchpad.target,migrationController:migration.target,marketReserveVault:await migration.marketReserveVault(),tokenLiquidityExecutor:liquidityExecutor.target,aggregator:aggregator.target,ecosystem:{botRouter:botRouter.target,creatorSuite:creatorSuite.target,lens:lens.target,smartOrders:smartOrders.target,arenaStaking:arena.target,rebateAndAsiaHub:rebateHub.target,mmVault:mmVault.target},adapters:{nano:nanoAdapter.target,pancakeswap:pancakeAdapter.target,biswap:biswapAdapter.target},pairs,external:{wbnb,usdt,usdc,priceFeed:feed,adminProfitWallet:admin},localMocks:local};
  const target=path.resolve(__dirname,"../../frontend/src/config/deployedAddresses.json");fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,JSON.stringify(out,null,2)+"\n");console.log("Deployed addresses written to",target);

@@ -26,21 +26,21 @@ describe("NanoTokenLifecycle — Milestone 2.5", function () {
     expect(await token.balanceOf(await token.getAddress())).eq(0n);
   });
 
-  it("enforces 1% MaxTx and 2% MaxWallet, then auto-lifts exactly after 24 hours", async () => {
+  it("enforces permanent 2% MaxTx and 2% MaxWallet", async () => {
     const token = await deploy("NanoToken", treasury.address, E("1"));
     await token.setMigrationController(seller.address);
     await token.connect(seller).transfer(buyer.address, E("3000000000"));
     const holder = (await ethers.getSigners())[6];
     await token.setTradingLaunched();
-    await expect(token.connect(buyer).transfer(holder.address, E("1000000001"))).revertedWith("MAX_TX");
+    await expect(token.connect(buyer).transfer(holder.address, E("2000000001"))).revertedWith("MAX_TX");
     await token.connect(buyer).transfer(holder.address, E("1000000000"));
     await token.connect(buyer).transfer(holder.address, E("1000000000"));
     await expect(token.connect(buyer).transfer(holder.address, E("100000000"))).revertedWith("MAX_WALLET");
     await expect(token.connect(buyer).transfer(holder.address, E("1"))).revertedWith("MAX_WALLET");
-    await ethers.provider.send("evm_increaseTime", [24 * 60 * 60 + 1]);
+    await ethers.provider.send("evm_increaseTime", [30 * 24 * 60 * 60]);
     await ethers.provider.send("evm_mine", []);
-    await token.connect(buyer).transfer(holder.address, E("1"));
-    expect(await token.balanceOf(holder.address)).eq(E("2000000001"));
+    await expect(token.connect(buyer).transfer(holder.address, E("1"))).revertedWith("MAX_WALLET");
+    expect(await token.balanceOf(holder.address)).eq(E("2000000000"));
   });
 
   it("charges a universal 0.8% tax on NanoSwap, PancakeSwap and Biswap buys and sells while exempting protocol and CEX wallets", async () => {

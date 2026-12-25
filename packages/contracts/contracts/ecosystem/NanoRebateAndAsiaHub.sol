@@ -15,7 +15,7 @@ contract NanoRebateAndAsiaHub is Ownable,ReentrancyGuard{
  using SafeERC20 for IERC20;
  uint256 public constant BPS=10_000;
  uint256 public constant MIN_VOLUME_USD_E8=50_000e8;
- uint256 public constant HOLDING_BONUS=500 ether;
+ uint256 public constant HOLDING_BONUS=100 ether;
  uint256 public constant MAX_REWARD_RESERVE=500_000_000 ether;
  address public immutable nano;address public immutable wbnb;address public treasury;address public immutable router;address public immutable priceFeed;
  address public rewardReserveSource;

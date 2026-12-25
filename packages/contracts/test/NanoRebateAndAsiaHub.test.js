@@ -13,7 +13,7 @@ describe("NanoRebateAndAsiaHub â fixed holding bonus", function () {
 
   beforeEach(async () => { [owner, trader, treasury] = await ethers.getSigners(); });
 
-  it("awards exactly 500 NANO once per daily epoch after $50,000 fee-bearing BNB volume and protects the 500M reserve", async () => {
+  it("awards exactly 100 NANO once per daily epoch after $50,000 fee-bearing BNB volume and protects the 500M reserve", async () => {
     const token = await deploy("NanoToken", treasury.address, E("1000"));
     const wbnb = await deploy("MockWBNB");
     const feed = await deploy("MockPriceFeed", 8, 10_000_000_000n); // $100 per BNB
@@ -40,8 +40,8 @@ describe("NanoRebateAndAsiaHub â fixed holding bonus", function () {
     expect(await hub.volumeUsdE8(trader.address, epoch)).eq(5_000_000_000_000n);
     const before = await token.balanceOf(trader.address);
     await hub.connect(trader).claimHoldingBonus(epoch);
-    expect((await token.balanceOf(trader.address)) - before).eq(E("500"));
-    expect(await hub.rewardReserveRemaining()).eq(E("499999500"));
+    expect((await token.balanceOf(trader.address)) - before).eq(E("100"));
+    expect(await hub.rewardReserveRemaining()).eq(E("499999900"));
     await expect(hub.connect(trader).claimHoldingBonus(epoch)).revertedWith("BUCKET");
     await expect(hub.recoverToken(await token.getAddress(), owner.address, 1)).revertedWith("RESERVE_PROTECTED");
   });

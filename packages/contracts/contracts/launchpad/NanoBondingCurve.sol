@@ -12,11 +12,11 @@ contract NanoCurveToken is ERC20 {
  using SafeERC20 for IERC20;
  address public immutable creator; address public immutable curve; address public immutable treasury;
  uint16 public immutable buyTaxBps; uint16 public immutable sellTaxBps; uint16 public immutable maxWalletBps;
- uint256 public immutable maxWallet; mapping(address=>bool) public taxExempt; mapping(address=>bool) public walletExempt;
+ uint256 public immutable maxWallet; uint256 public immutable maxTx; bool public creatorInitialBuyComplete; mapping(address=>bool) public taxExempt; mapping(address=>bool) public walletExempt;
  event ExemptionSet(address indexed account,bool exempt);
  constructor(string memory n,string memory s,uint256 supply,address c,address curve_,address sink,uint16 bt,uint16 st,uint16 maxBps,address[3] memory venueExempt) ERC20(n,s) {
   require(c!=address(0)&&curve_!=address(0)&&sink!=address(0)&&bt<=500&&st<=500&&maxBps<=10_000,"ARGS");
-  creator=c;curve=curve_;treasury=sink;buyTaxBps=bt;sellTaxBps=st;maxWalletBps=maxBps;maxWallet=maxBps==0?0:Math.mulDiv(supply,maxBps,10_000);
+  creator=c;curve=curve_;treasury=sink;buyTaxBps=bt;sellTaxBps=st;maxWalletBps=200;maxWallet=Math.mulDiv(supply,200,10_000);maxTx=Math.mulDiv(supply,200,10_000);
   taxExempt[c]=true;taxExempt[sink]=true;walletExempt[c]=true;walletExempt[curve_]=true;walletExempt[sink]=true;for(uint256 i;i<3;i++){if(venueExempt[i]!=address(0)){taxExempt[venueExempt[i]]=true;walletExempt[venueExempt[i]]=true;}}_mint(curve_,supply);
  }
  function setExempt(address account,bool yes) external {require(msg.sender==creator&&account!=address(0),"CREATOR_OR_ACCOUNT");taxExempt[account]=yes;walletExempt[account]=yes;emit ExemptionSet(account,yes);}
@@ -29,8 +29,12 @@ contract NanoCurveToken is ERC20 {
    uint256 tax=Math.mulDiv(value,bps,10_000);uint256 creatorPart=tax*80/100;uint256 treasuryPart=tax-creatorPart;
    if(creatorPart>0)super._update(from,creator,creatorPart);if(treasuryPart>0)super._update(from,treasury,treasuryPart);value-=tax;
   }
-  if(to!=address(0)&&to.code.length==0&&!walletExempt[to]&&maxWallet>0)require(balanceOf(to)+value<=maxWallet,"MAX_WALLET");
+  bool creatorInitialBuy=from==curve&&to==creator&&!creatorInitialBuyComplete;
+  if(from!=address(0)&&to!=address(0)&&!walletExempt[from]&&!walletExempt[to])require(value<=maxTx,"MAX_TX");
+  if(curveTrade&&!creatorInitialBuy)require(value<=maxTx,"MAX_TX");
+  if(to!=address(0)&&to.code.length==0&&!walletExempt[to])require(balanceOf(to)+value<=maxWallet,"MAX_WALLET");
   super._update(from,to,value);
+  if(creatorInitialBuy){creatorInitialBuyComplete=true;walletExempt[creator]=false;}
  }
 }
 contract NanoBondingCurve is Ownable,ReentrancyGuard {

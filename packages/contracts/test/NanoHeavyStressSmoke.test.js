@@ -224,8 +224,8 @@ describe("NanoHeavyStressSmoke — balanced 100B supply and tri-DEX economics", 
     expect(await hub.MAX_REWARD_RESERVE() / await hub.HOLDING_BONUS()).eq(1_000_000n);
     const before = await nano.balanceOf(alice.address);
     await hub.connect(alice).claimHoldingBonus(epoch);
-    expect(await nano.balanceOf(alice.address) - before).eq(E("500"));
-    expect(await hub.rewardReserveRemaining()).eq(E("499999500"));
+    expect(await nano.balanceOf(alice.address) - before).eq(E("100"));
+    expect(await hub.rewardReserveRemaining()).eq(E("499999900"));
     await expect(hub.connect(alice).claimHoldingBonus(epoch)).revertedWith("BUCKET");
 
     const loyaltyAmount = E("100");

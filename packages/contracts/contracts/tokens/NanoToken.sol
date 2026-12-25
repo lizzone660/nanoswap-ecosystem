@@ -26,9 +26,8 @@ contract NanoToken is ERC20, Ownable, ReentrancyGuard {
     uint256 public constant DEVELOPER_ALLOCATION = 5_000_000_000 ether;
     uint256 public constant MIGRATION_ALLOCATION = 95_000_000_000 ether;
     uint256 public constant BURN_FLOOR = 8_000_000_000 ether;
-    uint256 public constant MAX_TX = INITIAL_SUPPLY / 100;
+    uint256 public constant MAX_TX = INITIAL_SUPPLY * 2 / 100;
     uint256 public constant MAX_WALLET = INITIAL_SUPPLY * 2 / 100;
-    uint256 public constant LIMIT_DURATION = 24 hours;
     uint256 public constant BPS = 10_000;
     uint256 public constant DEX_TAX_BPS = 80;
     address public constant DEAD = 0x000000000000000000000000000000000000dEaD;
@@ -190,9 +189,10 @@ contract NanoToken is ERC20, Ownable, ReentrancyGuard {
 
     function _update(address from, address to, uint256 value) internal override {
         bool exempt = _isExempt(from) || _isExempt(to);
-        if (tradingLaunched && block.timestamp < tradingLaunchedAt + LIMIT_DURATION && from != address(0) && to != address(0) && !exempt) {
-            require(value <= MAX_TX, "MAX_TX");
-            if (to.code.length == 0) require(balanceOf(to) + value <= MAX_WALLET, "MAX_WALLET");
+        // Enforce permanently after launch; exempt senders do not exempt public recipients from wallet caps.
+        if (tradingLaunched && from != address(0) && to != address(0)) {
+            if (!_isExempt(from) && !_isExempt(to)) require(value <= MAX_TX, "MAX_TX");
+            if (!_isExempt(to) && to.code.length == 0) require(balanceOf(to) + value <= MAX_WALLET, "MAX_WALLET");
         }
 
         bool dexActivity = externalDexPair[from] || externalDexPair[to] ||
