@@ -221,7 +221,7 @@ describe("NanoHeavyStressSmoke — balanced 100B supply and tri-DEX economics", 
     await hub.connect(alice).rebateSwap(E("0.5"), 1, [await wbnb.getAddress(), await nano.getAddress()], deadline);
     const epoch = BigInt(Math.floor((await ethers.provider.getBlock("latest")).timestamp / 86400));
     expect(await hub.volumeUsdE8(alice.address, epoch)).eq(5_000_000_000_000n);
-    expect(await hub.MAX_REWARD_RESERVE() / await hub.HOLDING_BONUS()).eq(1_000_000n);
+    expect(await hub.MAX_REWARD_RESERVE() / await hub.HOLDING_BONUS()).eq(5_000_000n);
     const before = await nano.balanceOf(alice.address);
     await hub.connect(alice).claimHoldingBonus(epoch);
     expect(await nano.balanceOf(alice.address) - before).eq(E("100"));
