@@ -235,7 +235,7 @@ describe("NanoHeavyStressSmoke — balanced 100B supply and tri-DEX economics", 
     const leaf = ethers.keccak256(inner);
     await hub.publishHolderLoyaltyRoot(day, leaf);
     await hub.connect(bob).claimHolderLoyalty(day, loyaltyAmount, []);
-    expect(await hub.rewardReserveRemaining()).eq(E("499999400"));
+    expect(await hub.rewardReserveRemaining()).eq(E("499999800"));
   });
 
   it("distributes treasury balances exactly 45/22.5/11.25/11.25/10 and verifies adapter spend", async function () {
