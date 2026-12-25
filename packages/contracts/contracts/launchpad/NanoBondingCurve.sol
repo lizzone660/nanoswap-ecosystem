@@ -31,12 +31,12 @@ contract NanoCurveToken is ERC20 {
   }
   bool creatorInitialBuy=from==curve&&to==creator&&!creatorInitialBuyComplete;
   if(from!=address(0)&&to!=address(0)&&!walletExempt[from]&&!walletExempt[to])require(value<=maxTx,"MAX_TX");
-  bool publicCurveBuy=from==curve&&!walletExempt[to]&&!creatorInitialBuy;
-  bool publicCurveSell=to==curve&&!walletExempt[from];
+  bool publicCurveBuy=from==curve&&to!=address(0)&&!walletExempt[to]&&!creatorInitialBuy;
+  bool publicCurveSell=to==curve&&from!=address(0)&&!walletExempt[from];
   if(publicCurveBuy||publicCurveSell)require(value<=maxTx,"MAX_TX");
   if(to!=address(0)&&to.code.length==0&&!walletExempt[to])require(balanceOf(to)+value<=maxWallet,"MAX_WALLET");
   super._update(from,to,value);
-  if(creatorInitialBuy){creatorInitialBuyComplete=true;walletExempt[creator]=false;}
+  if(creatorInitialBuy){creatorInitialBuyComplete=true;walletExempt[creator]=false;taxExempt[creator]=false;}
  }
 }
 contract NanoBondingCurve is Ownable,ReentrancyGuard {
