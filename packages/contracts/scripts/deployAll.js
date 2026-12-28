@@ -46,7 +46,9 @@ async function main(){
  await (await nano.setNanoSwapPair(pairs.nanoWbnb)).wait();
  await (await nano.setExternalDexPair(pairs.nanoUsdt,true)).wait();
  await (await nano.setTaxExemptBatch([nanoAdapter.target,pancakeAdapter.target,biswapAdapter.target],true)).wait();
+ const tokenDeployer=await deploy("NanoCurveTokenDeployer");
  const launchpad=await deploy("NanoLaunchpad",await treasury.getAddress(),feed,[nanoAdapter.target,pancakeAdapter.target,biswapAdapter.target]);
+ await (await launchpad.setTokenDeployer(await tokenDeployer.getAddress())).wait();
  const aggregator=await deploy("NanoAggregatorRouter",await treasury.getAddress());await (await aggregator.setRouter(pancake,true)).wait();await (await aggregator.setRouter(biswap,true)).wait();
  const migration=await deploy("NanoMigrationController",nano.target,admin,nanoRouter.target,wbnb,feed,[nanoAdapter.target,pancakeAdapter.target,biswapAdapter.target]);
  const liquidityExecutor=await deploy("NanoTokenLiquidityExecutor",nanoRouter.target,wbnb);
