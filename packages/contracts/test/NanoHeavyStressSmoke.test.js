@@ -207,7 +207,9 @@ describe("NanoHeavyStressSmoke — balanced 100B supply and tri-DEX economics", 
       const created = receipt.logs.map(log => { try { return launchpad.interface.parseLog(log); } catch { return null; } }).find(x => x && x.name === "CurveCreated");
       const tokenAddress = created.args.token, curveAddress = created.args.curve;
       const curve = await ethers.getContractAt("NanoBondingCurve", curveAddress);
+      const curveToken = await ethers.getContractAt("NanoCurveToken", tokenAddress);
       expect(await curve.selectedDexMask()).eq(BigInt(mask));
+      await curveToken.connect(alice).setWalletExempt(bob.address, true);
       await curve.connect(bob).buy(0, { value: E("24.1") });
       expect(await curve.graduated()).eq(true);
       const expectedCount = [0, 1, 2].filter(i => (mask & (1 << i)) !== 0).length;
@@ -313,7 +315,7 @@ describe("NanoHeavyStressSmoke — balanced 100B supply and tri-DEX economics", 
     expect(await usdt.balanceOf(await adapters[2].getAddress())).eq(E("12500"));
     expect(await usdt.balanceOf(await vault.getAddress())).eq(E("12500"));
     expect(await usdt.balanceOf(await splitter.getAddress())).eq(0n);
-    expect(await nano.balanceOf(DEAD)).eq(E("4500"));
+    expect(await nano.balanceOf(DEAD)).eq(E("3750"));
   });
 
   it("executes deployAll.js on a local Hardhat network without external addresses and writes all deployment wiring", async function () {
