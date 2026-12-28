@@ -22,6 +22,8 @@ describe("NanoSwap Milestone 2",function(){
  });
  it("keeps first 200 launches promo-fee-free, limits promo wallets to two and pauses launches",async()=>{
   const feed=await deployMock("MockPriceFeed",8,200000000000n),l=await deployMock("NanoLaunchpad",treasurySigner.address,await feed.getAddress(),[owner.address,alice.address,bob.address]);
+  const curveTokenDeployer0 = await deploy("NanoCurveTokenDeployer");
+  await l.setTokenDeployer(await curveTokenDeployer0.getAddress());
   expect(await l.PROMO_COUNT()).eq(200n);expect(await l.curveFeeBpsForIndex(200)).eq(0);expect(await l.curveFeeBpsForIndex(201)).eq(25);expect(await l.curveFeeBpsForIndex(5999)).eq(25);
   expect(await l.migrationFeeUsdE8ForIndex(200)).eq(150000000n);expect(await l.migrationFeeUsdE8ForIndex(201)).eq(200000000n);
   const v=await l.minimumDevBuyWei(),promo=await l.minimumPromoDevBuyWei();expect(v).eq(E("0.005"));expect(promo).eq(E("0.0125"));await expect(l.connect(bob).createToken("Underpaid","LOW",E("1000000000"),0,0,0,{value:promo-1n})).revertedWith("PROMO_DEV_BUY");await l.connect(alice).createToken("One","ONE",E("1000000000"),0,0,0,{value:promo});await l.connect(alice).createToken("Two","TWO",E("1000000000"),0,0,0,{value:promo});
@@ -45,6 +47,8 @@ describe("NanoSwap Milestone 2",function(){
   const r1=await deployMock("MockV2Router"),r2=await deployMock("MockV2Router");
   const A=await ethers.getContractFactory("TriDexRouterAdapter");const a0=await A.deploy(await r.getAddress(),owner.address,await wb.getAddress(),sink,true);const a1=await A.deploy(await r1.getAddress(),owner.address,await wb.getAddress(),sink,false);const a2=await A.deploy(await r2.getAddress(),owner.address,await wb.getAddress(),sink,false);
   const l=await deployMock("NanoLaunchpad",sink,await feed.getAddress(),[await a0.getAddress(),await a1.getAddress(),await a2.getAddress()]);
+  const curveTokenDeployer1 = await deploy("NanoCurveTokenDeployer");
+  await l.setTokenDeployer(await curveTokenDeployer1.getAddress());
   const before=await ethers.provider.getBalance(sink);const tx=await l.createToken("Graduate","GRD",E("1000000000"),0,0,0,{value:E("24")});const receipt=await tx.wait();
   const event=receipt.logs.map(x=>{try{return l.interface.parseLog(x)}catch{return null}}).find(x=>x&&x.name==="CurveCreated");const curve=await ethers.getContractAt("NanoBondingCurve",event.args.curve);const token=await ethers.getContractAt("NanoCurveToken",event.args.token);
   expect(await curve.graduated()).eq(true);expect(await token.balanceOf(await curve.getAddress())).eq(0);
@@ -61,6 +65,8 @@ describe("NanoSwap Milestone 2",function(){
  });
  it("keeps existing curve sells available while launchpad is paused",async()=>{
   const feed=await deployMock("MockPriceFeed",8,200000000000n),l=await deployMock("NanoLaunchpad",treasurySigner.address,await feed.getAddress(),[owner.address,alice.address,bob.address]);
+  const curveTokenDeployer2 = await deploy("NanoCurveTokenDeployer");
+  await l.setTokenDeployer(await curveTokenDeployer2.getAddress());
   const value=await l.minimumPromoDevBuyWei();const tx=await l.connect(alice).createToken("Pause Safe","PS",E("1000000000"),0,0,10000,{value});const rc=await tx.wait();const ev=rc.logs.map(x=>{try{return l.interface.parseLog(x)}catch{return null}}).find(x=>x&&x.name==="CurveCreated");const curve=await ethers.getContractAt("NanoBondingCurve",ev.args.curve);const token=await ethers.getContractAt("NanoCurveToken",ev.args.token);
   const amount=(await token.balanceOf(alice.address))/50n;await token.connect(alice).approve(await curve.getAddress(),amount);await l.pause();await curve.connect(alice).sell(amount,0);expect(await l.paused()).eq(true);
  });
