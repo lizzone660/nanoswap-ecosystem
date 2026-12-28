@@ -177,6 +177,8 @@ describe("NanoSwap V2 Step 1 — permanent anti-dump and execution protections",
     const feed = await deploy("MockPriceFeed", 8, 200_000_000_000n); // $2,000 per BNB
     const sink = await deploy("MockFeeSink");
     const launchpad = await deploy("NanoLaunchpad", await sink.getAddress(), await feed.getAddress(), [owner.address, owner.address, owner.address]);
+  const curveTokenDeployer0 = await deploy("NanoCurveTokenDeployer");
+  await launchpad.setTokenDeployer(await curveTokenDeployer0.getAddress());
     const suite = await deploy("NanoCreatorSuite", await launchpad.getAddress(), await sink.getAddress());
     const lifetimeFee = await suite.feeInWei(2500n * 10n ** 8n);
     const monthlyFee = await suite.feeInWei(1999n * 10n ** 8n);
