@@ -37,15 +37,16 @@ def fisher_yates(values: list[int]) -> list[int]:
     return shuffled
 
 
-def next_keeper_index(state: dict[str, Any] | None = None) -> tuple[int, dict[str, Any]]:
+def next_keeper_index(state: dict[str, Any] | None = None, active_count: int = POOL_SIZE) -> tuple[int, dict[str, Any]]:
     state = state or {}
+    active_count = max(1, min(POOL_SIZE, int(active_count)))
     queue = state.get("queue", [])
     cursor = int(state.get("cursor", 0))
-    if len(queue) != POOL_SIZE or cursor >= POOL_SIZE:
-        queue = fisher_yates(list(range(POOL_SIZE)))
+    if len(queue) != active_count or int(state.get("activeCount", 0)) != active_count or cursor >= active_count:
+        queue = fisher_yates(list(range(active_count)))
         cursor = 0
     index = int(queue[cursor])
-    state = {"queue": queue, "cursor": cursor + 1, "cycle": int(state.get("cycle", 0)) + (1 if cursor == 0 else 0)}
+    state = {"queue": queue, "cursor": cursor + 1, "activeCount": active_count, "cycle": int(state.get("cycle", 0)) + (1 if cursor == 0 else 0)}
     return index, state
 
 
@@ -103,7 +104,7 @@ def main() -> None:
         ADDRESS_FILE.write_text(json.dumps(pool, indent=2) + "\n")
         print(json.dumps({"walletCount": len(pool), "addressFile": str(ADDRESS_FILE), "privateKeysWritten": False}))
     if args.next:
-        index, state = next_keeper_index(load_queue())
+        index, state = next_keeper_index(load_queue(), active_keeper_count(args.gas_usd))
         save_queue(state)
         print(json.dumps({"keeperIndex": index, "activeCount": active_keeper_count(args.gas_usd), "pacingSeconds": gas_scaled_pacing_seconds(args.gas_usd), "mode": mode_for_market(os.getenv("TRADING_LAUNCHED", "false").lower() == "true")}))
 

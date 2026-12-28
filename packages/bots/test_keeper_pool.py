@@ -26,6 +26,16 @@ class KeeperPoolTests(unittest.TestCase):
         self.assertIn(next_index, range(150))
         self.assertEqual(state["cycle"], 2)
 
+    def test_active_subset_queue_has_no_repeats(self):
+        state = {}
+        seen = set()
+        for _ in range(100):
+            index, state = next_keeper_index(state, 100)
+            self.assertLess(index, 100)
+            self.assertNotIn(index, seen)
+            seen.add(index)
+        self.assertEqual(len(seen), 100)
+
     def test_mode_switch_and_gas_pacing(self):
         self.assertEqual(mode_for_market(False), "CURVE_BOOSTER_MODE")
         self.assertEqual(mode_for_market(True), "TRI_DEX_ARBITRAGE")

@@ -110,7 +110,7 @@ def run_once(w3, mnemonic: str, execute: bool, available_gas_usd: float) -> dict
     launched=bool(token.functions.tradingLaunched().call())
     mode=mode_for_market(launched)
     active=active_keeper_count(available_gas_usd)
-    index,state=next_keeper_index(load_queue())
+    index,state=next_keeper_index(load_queue(),active)
     save_queue(state)
     keeper=derive_account(mnemonic,index)
     master=derive_account(mnemonic,0)
