@@ -77,6 +77,8 @@ it("charges early unstaking and mints the USD-priced ERC721 VIP pass",async func
  });
  it("creates a bundled token with creator ownership and a Block-0 wallet buy",async function(){
   const launch=await deploy("NanoLaunchpad",await sink.getAddress(),await feed.getAddress(),[await router.getAddress(),await router.getAddress(),await router.getAddress()]);
+  const curveTokenDeployer0 = await deploy("NanoCurveTokenDeployer");
+  await launch.setTokenDeployer(await curveTokenDeployer0.getAddress());
   const suite=await deploy("NanoCreatorSuite",await launch.getAddress(),await sink.getAddress());const fee=await suite.feeInWei(200_000_000n),devBuy=await launch.minimumPromoDevBuyWei(),walletBuy=E("0.01");expect(devBuy).eq(E("25") / 600n);
   const tx=await suite.connect(alice).launchBundledToken("Creator Token","CRT",E("1000000000"),0,0,200,[bob.address],[walletBuy],1,{value:fee+devBuy+walletBuy});const receipt=await tx.wait();
   const event=receipt.logs.map(l=>{try{return suite.interface.parseLog(l)}catch{return null}}).find(x=>x&&x.name==="TokenBundled");
