@@ -37,3 +37,11 @@ The code implements the fee numbers specified in the product brief. Claims that 
 ## Release rule
 
 Treat this as a locally compile-verified and mock-tested development candidate only. Production status requires successful BSC testnet/fork validation, completion of the remaining blockers, and independent audit approval of the exact final deployment.
+
+## V2 and keeper release notes
+
+The repository now includes `NanoDeFiVaultsV2`, `NanoSocialFiV2`, `NanoCommerceB2BV2`, the 15 module tests, a signed two-leg Tri-DEX arbitrage extension to `NanoMMVault`, the frontend embed widget, SocialFi event/webhook relay, BIP-44 keeper generator and internal market-maker runner. The CI workflow validates JavaScript/Python syntax, runs keeper/webhook unit tests, compiles contracts, enforces EIP-170 and runs the accelerated 24-hour simulation.
+
+Production prerequisites remain: configure the correct BSC router/factory, WBNB, stablecoin and oracle addresses; set `NANO_KEEPER_SIGNER_ADDRESS` to the address derived at `m/44'/60'/0'/0/0`; fund ephemeral keeper wallets; configure the SocialFi webhook endpoint and secret; and validate all external venues on BSC testnet. The deployment-address auto-commit step is configured but only runs during a successful manual testnet/mainnet deployment workflow. No live deployment or independent audit is implied by local Hardhat CI success.
+
+The V2 lending module requires reviewed collateral feeds and risk parameters; OTC escrow currently has no third-party dispute/arbitration path; the social-launch module emits a bridge-registration event and relies on the configured off-chain webhook for external launch propagation; white-label purchases record licenses but customer-specific DEX infrastructure provisioning remains an operational deployment task. These are explicit integration/operational limitations, not audited production guarantees.
