@@ -53,7 +53,7 @@ contract NanoRebateAndAsiaHub is Ownable,ReentrancyGuard{
  function recoverToken(address token,address to,uint256 amount) external onlyOwner{if(token==nano)require(_availableNanoOutsideReserve()>=amount,"RESERVE_PROTECTED");IERC20(token).safeTransfer(to,amount);}
  receive() external payable{}
 }
-contract NanoMMVault is Ownable,ReentrancyGuard{
+contract NanoMMVaultLegacy is Ownable,ReentrancyGuard{
  using SafeERC20 for IERC20;address public immutable nano;address public immutable wbnb;address public treasury;mapping(address=>bool) public keepers;mapping(address=>bool) public routers;
  event Rebalanced(address indexed router,address indexed tokenIn,address indexed tokenOut,uint256 amountIn,uint256 amountOut);
  modifier onlyKeeper(){require(keepers[msg.sender]||msg.sender==owner(),"KEEPER");_;}

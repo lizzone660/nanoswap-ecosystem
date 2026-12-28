@@ -36,6 +36,7 @@ describe("NanoHeavyStressSmoke — balanced 100B supply and tri-DEX economics", 
       venues.push({ factory, router, adapter });
     }
     const controller = await deploy("NanoMigrationController", await nano.getAddress(), owner.address, await venues[0].router.getAddress(), await wbnb.getAddress(), await feed.getAddress(), adapters);
+    await controller.setMMVault(treasury.address);
     await nano.setTaxExemptBatch([...adapters, await feeSink.getAddress()], true);
     await nano.setMigrationController(await controller.getAddress());
     return { feed, nano, wbnb, adapters, venues, controller };
