@@ -43,9 +43,11 @@ export function mountNanoSwapEmbed(root, { ethers, config, onStatus = () => {} }
       if (config.chainId && BigInt(config.chainId) !== network.chainId) throw new Error("Wallet is connected to the wrong network.");
       const tokenAbi = ["function decimals() view returns(uint8)", "function approve(address,uint256) returns(bool)"];
       const inputToken = new ethers.Contract(tokenIn, tokenAbi, signer);
+      const outputToken = new ethers.Contract(tokenOut, tokenAbi, signer);
       const decimals = await inputToken.decimals();
+      const outputDecimals = await outputToken.decimals();
       const amountIn = ethers.parseUnits(amountText, decimals);
-      const minOut = ethers.parseUnits(minText, decimals);
+      const minOut = ethers.parseUnits(minText, outputDecimals);
       const commerce = new ethers.Contract(config.v2.commerceB2BV2, COMMERCE_ABI, signer);
       const deadline = BigInt(Math.floor(Date.now() / 1000) + 240);
       status("Approving input token…");
