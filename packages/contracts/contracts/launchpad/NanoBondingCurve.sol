@@ -8,27 +8,70 @@ import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 interface IPriceFeed {function latestRoundData() external view returns(uint80,int256,uint256,uint256,uint80);function decimals() external view returns(uint8);}
 interface ICurveMigrationAdapter {function addLiquidityNative(address token,uint256 tokenAmount,address recipient) external payable returns(uint256,uint256,uint256);}
+interface IRegisteredDexPair { function token0() external view returns(address); function token1() external view returns(address); }
 contract NanoCurveToken is ERC20 {
  using SafeERC20 for IERC20;
  address public immutable creator; address public immutable curve; address public immutable treasury;
- uint16 public immutable buyTaxBps; uint16 public immutable sellTaxBps; uint16 public immutable maxWalletBps;
- uint256 public immutable maxWallet; uint256 public immutable maxTx; bool public creatorInitialBuyComplete; mapping(address=>bool) public taxExempt; mapping(address=>bool) public walletExempt;
+ uint16 public immutable buyTaxBps; uint16 public immutable sellTaxBps; uint16 public immutable protocolTaxBps; uint16 public immutable maxWalletBps;
+ uint256 public immutable maxWallet; uint256 public immutable maxTx; bool public creatorInitialBuyComplete;
+ mapping(address=>bool) public taxExempt; mapping(address=>bool) public walletExempt; mapping(address=>bool) public isDexPair;
+ address public primaryDexPair; address public registeredWbnb; uint8 public activeDexPairCount;
  event ExemptionSet(address indexed account,bool exempt);
+ event DexPairRegistered(address indexed pair,address indexed wbnb,uint8 indexed dexIndex,bool primary);
+ event TradingTaxCollected(address indexed pair,address indexed trader,uint256 protocolTax,uint256 creatorTax,address treasuryRecipient,address creatorRecipient);
  constructor(string memory n,string memory s,uint256 supply,address c,address curve_,address sink,uint16 bt,uint16 st,uint16 maxBps,address[3] memory venueExempt) ERC20(n,s) {
   require(c!=address(0)&&curve_!=address(0)&&sink!=address(0)&&bt<=500&&st<=500&&maxBps<=10_000,"ARGS");
-  creator=c;curve=curve_;treasury=sink;buyTaxBps=bt;sellTaxBps=st;maxWalletBps=200;maxWallet=Math.mulDiv(supply,200,10_000);maxTx=Math.mulDiv(supply,200,10_000);
-  taxExempt[c]=true;taxExempt[sink]=true;walletExempt[c]=true;walletExempt[curve_]=true;walletExempt[sink]=true;for(uint256 i;i<3;i++){if(venueExempt[i]!=address(0)){taxExempt[venueExempt[i]]=true;walletExempt[venueExempt[i]]=true;}}_mint(curve_,supply);
+  creator=c;curve=curve_;treasury=sink;buyTaxBps=bt;sellTaxBps=st;protocolTaxBps=80;maxWalletBps=maxBps;
+  maxWallet=Math.mulDiv(supply,maxBps,10_000);maxTx=Math.mulDiv(supply,200,10_000);
+  taxExempt[c]=true;taxExempt[sink]=true;walletExempt[c]=true;walletExempt[curve_]=true;walletExempt[sink]=true;
+  for(uint256 i;i<3;i++){if(venueExempt[i]!=address(0)){taxExempt[venueExempt[i]]=true;walletExempt[venueExempt[i]]=true;}}
+  _mint(curve_,supply);
  }
- function setExempt(address account,bool yes) external {require(msg.sender==creator&&account!=address(0),"CREATOR_OR_ACCOUNT");taxExempt[account]=yes;walletExempt[account]=yes;emit ExemptionSet(account,yes);}
- function setTaxExempt(address account,bool yes) external {require(msg.sender==creator&&account!=address(0),"CREATOR_OR_ACCOUNT");taxExempt[account]=yes;emit ExemptionSet(account,yes);}
- function setWalletExempt(address account,bool yes) external {require(msg.sender==creator&&account!=address(0),"CREATOR_OR_ACCOUNT");walletExempt[account]=yes;emit ExemptionSet(account,yes);}
+ function registerDexPair(address pair,address wbnb) external {
+  require(msg.sender==curve,"CURVE_ONLY");
+  require(pair!=address(0)&&pair.code.length>0&&wbnb!=address(0)&&!isDexPair[pair]&&activeDexPairCount<3,"PAIR_ARGS");
+  address a=IRegisteredDexPair(pair).token0();address b=IRegisteredDexPair(pair).token1();
+  require((a==address(this)&&b==wbnb)||(b==address(this)&&a==wbnb),"PAIR_ASSETS");
+  if(registeredWbnb==address(0))registeredWbnb=wbnb;else require(registeredWbnb==wbnb,"WBNB_MISMATCH");
+  isDexPair[pair]=true;activeDexPairCount++;
+  bool primary=primaryDexPair==address(0);if(primary)primaryDexPair=pair;
+  emit DexPairRegistered(pair,wbnb,activeDexPairCount,primary);
+ }
+ function setExempt(address account,bool yes) external {
+  require(msg.sender==creator&&account!=address(0)&&!isDexPair[account],"CREATOR_OR_PAIR");
+  taxExempt[account]=yes;walletExempt[account]=yes;emit ExemptionSet(account,yes);
+ }
+ function setTaxExempt(address account,bool yes) external {
+  require(msg.sender==creator&&account!=address(0)&&!isDexPair[account],"CREATOR_OR_PAIR");
+  taxExempt[account]=yes;emit ExemptionSet(account,yes);
+ }
+ function setWalletExempt(address account,bool yes) external {
+  require(msg.sender==creator&&account!=address(0),"CREATOR_OR_ACCOUNT");
+  walletExempt[account]=yes;emit ExemptionSet(account,yes);
+ }
+ function _routeTax(address from,address to,address pair,uint256 protocolTax,uint256 creatorTax) private {
+  uint256 total=protocolTax+creatorTax;if(total==0)return;
+  bool protocolOnly=activeDexPairCount>=3&&pair==primaryDexPair;
+  uint256 creatorPart=protocolOnly?0:total/2;uint256 treasuryPart=total-creatorPart;
+  if(treasuryPart>0)super._update(from,treasury,treasuryPart);
+  if(creatorPart>0)super._update(from,creator,creatorPart);
+  emit TradingTaxCollected(pair,from==pair?to:from,protocolTax,creatorTax,treasury,creatorPart>0?creator:address(0));
+ }
  function _update(address from,address to,uint256 value) internal override {
-  bool curveTrade=(from==curve&&to!=address(0))||(to==curve&&from!=address(0));
-  uint16 bps=from==curve?buyTaxBps:(to==curve?sellTaxBps:0);
-  if(curveTrade&&bps>0&&!taxExempt[from]&&!taxExempt[to]) {
-   uint256 tax=Math.mulDiv(value,bps,10_000);uint256 creatorPart=tax*80/100;uint256 treasuryPart=tax-creatorPart;
-   if(creatorPart>0)super._update(from,creator,creatorPart);if(treasuryPart>0)super._update(from,treasury,treasuryPart);value-=tax;
+  address pair=isDexPair[from]?from:(isDexPair[to]?to:address(0));
+  bool dexTrade=pair!=address(0)&&from!=address(0)&&to!=address(0);
+  bool curveTrade=((from==curve&&to!=address(0))||(to==curve&&from!=address(0)))&&from!=address(0)&&to!=address(0);
+  uint256 protocolTax;uint256 creatorTax;
+  if(dexTrade) {
+   protocolTax=Math.mulDiv(value,protocolTaxBps,10_000);
+   uint16 dexCreatorBps=from==pair?buyTaxBps:sellTaxBps;
+   if(!taxExempt[from]&&!taxExempt[to]&&dexCreatorBps>0)creatorTax=Math.mulDiv(value,dexCreatorBps,10_000);
+  } else if(curveTrade) {
+   uint16 curveCreatorBps=from==curve?buyTaxBps:sellTaxBps;
+   if(!taxExempt[from]&&!taxExempt[to]&&curveCreatorBps>0)creatorTax=Math.mulDiv(value,curveCreatorBps,10_000);
   }
+  uint256 totalTax=protocolTax+creatorTax;
+  if(totalTax>0){require(totalTax<value,"TAX_EXCEEDS_TRANSFER");_routeTax(from,to,pair,protocolTax,creatorTax);value-=totalTax;}
   bool creatorInitialBuy=from==curve&&to==creator&&!creatorInitialBuyComplete;
   if(from!=address(0)&&to!=address(0)&&!walletExempt[from]&&!walletExempt[to])require(value<=maxTx,"MAX_TX");
   bool publicCurveBuy=from==curve&&to!=address(0)&&!walletExempt[to]&&!creatorInitialBuy;
@@ -100,6 +143,7 @@ contract NanoBondingCurve is Ownable,ReentrancyGuard {
    uint256 bnbAmount=bnbShare;if(first){bnbAmount+=bnbRemainder;first=false;}
    IERC20(token).forceApprove(adapters[i],tokenShare);
    ICurveMigrationAdapter(adapters[i]).addLiquidityNative{value:bnbAmount}(token,tokenShare,0x000000000000000000000000000000000000dEaD);
+   address pair=ICurveMigrationAdapter(adapters[i]).pairForToken(token);address wrapped=ICurveMigrationAdapter(adapters[i]).wbnb();require(pair!=address(0)&&wrapped!=address(0),"PAIR_NOT_CREATED");ICurveTokenPairRegistrar(token).registerDexPair(pair,wrapped);
    IERC20(token).forceApprove(adapters[i],0);
   }
   uint256 dust=address(this).balance;if(dust>0){(bool sent,)=payable(treasury).call{value:dust}("");require(sent,"BNB_DUST");}
