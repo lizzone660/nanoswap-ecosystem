@@ -78,12 +78,13 @@ def sign_rebalance(master: Any, chain_id: int, vault: str, message: dict[str, An
     return master.sign_message(encode_typed_data(full_message=typed)).signature
 
 
-def signed_send(w3, account, function):
+def signed_send(w3, account, function, value: int = 0):
     tx=function.build_transaction({
         "from":account.address,
         "nonce":w3.eth.get_transaction_count(account.address),
         "chainId":w3.eth.chain_id,
         "gasPrice":w3.eth.gas_price,
+        "value":value,
     })
     tx["gas"]=int(w3.eth.estimate_gas(tx)*1.20)
     signed=account.sign_transaction(tx)
@@ -114,7 +115,7 @@ def run_once(w3, mnemonic: str, execute: bool, available_gas_usd: float) -> dict
         value=int(os.getenv("CURVE_BOOSTER_BNB_WEI","1000000000000000"))
         result.update({"action":"curve_booster_buy","bnbWei":value,"feePolicy":"on-chain 1% curve fee: 30% NanoMMVault / 70% developer"})
         if execute:
-            receipt=signed_send(w3,keeper,controller.functions.buy(0))
+            receipt=signed_send(w3,keeper,controller.functions.buy(0),value=value)
             result.update({"executed":True,"transactionHash":receipt.transactionHash.hex(),"blockNumber":receipt.blockNumber})
         return result
 
