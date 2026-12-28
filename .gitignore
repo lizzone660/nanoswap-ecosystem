@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.example
+__pycache__/
+*.py[cod]
+*.sqlite3
+.social-bot-cursor.json
+.keeper-queue.json
+keeper-wallet-addresses.json
+node_modules/
+artifacts/
+cache/
