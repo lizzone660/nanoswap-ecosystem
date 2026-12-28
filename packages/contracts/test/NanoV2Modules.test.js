@@ -134,6 +134,7 @@ describe("NanoSwap V2 — all 15 revenue modules", function () {
       expect(await stable.balanceOf(alice.address)).eq(E("9"));
     });
     it("8. charges 15% for signal-room access and grants a time-bounded subscription", async function () {
+      await social.connect(owner).createSignalRoom(77);
       await fundAndApprove(stable,alice,await social.getAddress(),E("100"));
       const tb=await stable.balanceOf(treasury.address), ob=await stable.balanceOf(owner.address);
       await social.connect(alice).subscribeSignalRoom(77,30*86400,E("100"));

@@ -24,11 +24,13 @@ contract NanoSocialFiV2 is NanoV2Base {
     mapping(uint256=>Stream) public streams;
     mapping(uint256=>OtcEscrow) public otcEscrows;
     mapping(uint256=>mapping(address=>uint64)) public signalAccessUntil;
+    mapping(uint256=>address) public signalRoomProvider;
     uint256 public nextOtcId=1;
 
     event SocialLaunchCreated(uint256 indexed id,address indexed creator,bytes32 externalRef);
     event TournamentCreated(uint256 indexed id,address indexed organizer);
     event TournamentJoined(uint256 indexed id,address indexed entrant,uint256 netPrizeContribution,uint256 fee);
+    event SignalRoomCreated(uint256 indexed roomId,address indexed provider);
     event SignalSubscribed(uint256 indexed roomId,address indexed subscriber,uint64 validUntil,uint256 fee);
     event OtcOpened(uint256 indexed id,address indexed buyer,address indexed seller,uint256 quoteAmount,uint256 tokenAmount);
     event OtcReleased(uint256 indexed id,address indexed buyer,address indexed seller);
@@ -60,12 +62,17 @@ contract NanoSocialFiV2 is NanoV2Base {
         t.closed=true; stablecoin.safeTransfer(winner,t.prizePool);
     }
     // Module 3: signal room access with 15% subscription fee.
+    function createSignalRoom(uint256 roomId) external {
+        require(roomId>0&&signalRoomProvider[roomId]==address(0),"ROOM_EXISTS");
+        signalRoomProvider[roomId]=msg.sender; emit SignalRoomCreated(roomId,msg.sender);
+    }
     function subscribeSignalRoom(uint256 roomId,uint64 duration,uint256 priceUsd) external nonReentrant {
-        require(roomId>0&&duration>0&&duration<=365 days&&priceUsd>0,"SIGNAL_ARGS");
+        address provider=signalRoomProvider[roomId];
+        require(provider!=address(0)&&duration>0&&duration<=365 days&&priceUsd>0,"SIGNAL_ARGS");
         uint256 total=_usd(priceUsd); uint256 fee=Math.mulDiv(total,SIGNAL_FEE_BPS,BPS);
         stablecoin.safeTransferFrom(msg.sender,address(this),total);
         stablecoin.safeTransfer(treasury,fee);
-        stablecoin.safeTransfer(owner(),total-fee);
+        stablecoin.safeTransfer(provider,total-fee);
         uint64 start=signalAccessUntil[roomId][msg.sender]>block.timestamp?signalAccessUntil[roomId][msg.sender]:uint64(block.timestamp);
         uint64 until=start+duration; signalAccessUntil[roomId][msg.sender]=until;
         emit SignalSubscribed(roomId,msg.sender,until,fee);
