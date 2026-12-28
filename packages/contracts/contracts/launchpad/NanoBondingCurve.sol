@@ -43,12 +43,13 @@ contract NanoBondingCurve is Ownable,ReentrancyGuard {
  using SafeERC20 for IERC20;
  uint256 public constant BPS=10_000;uint256 public constant VIRTUAL_BNB=1 ether;uint256 public constant VIRTUAL_TOKEN=1_000_000_000 ether;uint256 public constant TARGET_RESERVE=24 ether;
  address public treasury;address public immutable priceFeed;address public token;uint16 public immutable curveFeeBps;uint256 public immutable migrationFeeUsdE8;
- uint256 public reserveWei;uint256 public virtualBnbReserve=VIRTUAL_BNB;uint256 public virtualTokenReserve=VIRTUAL_TOKEN;address[3] public adapters;bool public graduated;
+ uint256 public reserveWei;uint256 public virtualBnbReserve=VIRTUAL_BNB;uint256 public virtualTokenReserve=VIRTUAL_TOKEN;address[3] public adapters;uint8 public selectedDexMask=7;bool public graduated;
  event Bought(address indexed buyer,uint256 bnbIn,uint256 tokensOut,uint256 fee);event Sold(address indexed seller,uint256 tokensIn,uint256 bnbOut,uint256 fee);event Graduated(uint256 feeWei,uint256 liquidityWei);
  constructor(address sink,address feed,uint16 feeBps,uint256 migrationUsdE8,address[3] memory venues) Ownable(msg.sender) {
   require(sink!=address(0)&&feed!=address(0)&&feeBps<=25&&migrationUsdE8>0,"ARGS");treasury=sink;priceFeed=feed;curveFeeBps=feeBps;migrationFeeUsdE8=migrationUsdE8;adapters=venues;
  }
  function bindToken(address t) external onlyOwner {require(token==address(0)&&t!=address(0),"BOUND");token=t;}
+ function setSelectedDexMask(uint8 mask) external onlyOwner {require(!graduated&&mask>0&&mask<=7,"DEX_MASK");selectedDexMask=mask;}
  function quoteBuy(uint256 amount) public view returns(uint256){return Math.mulDiv(virtualTokenReserve,amount,virtualBnbReserve+amount);}
  function quoteSell(uint256 amount) public view returns(uint256){return Math.mulDiv(virtualBnbReserve,amount,virtualTokenReserve+amount);}
  function buy(uint256 minTokensOut) external payable nonReentrant returns(uint256){return _buy(msg.sender,minTokensOut);}
@@ -77,17 +78,22 @@ contract NanoBondingCurve is Ownable,ReentrancyGuard {
  }
  function _graduate() private {
   require(!graduated,"GRADUATED");uint256 fee=migrationFeeWei();require(reserveWei>fee,"MIGRATION_FUNDS");
-  for(uint256 i;i<3;i++)require(adapters[i]!=address(0),"ADAPTER_MISSING");
+  uint256 selectedCount;
+  for(uint256 i;i<3;i++)if((selectedDexMask&(uint8(1)<<i))!=0){require(adapters[i]!=address(0),"ADAPTER_MISSING");++selectedCount;}
+  require(selectedCount>0,"NO_DEX_SELECTED");
   graduated=true;uint256 liquidity=reserveWei-fee;reserveWei=0;
   (bool ok,)=payable(treasury).call{value:fee}("");require(ok,"MIGRATION_FEE");
-  uint256 tokenBal=IERC20(token).balanceOf(address(this));uint256 ethShare=liquidity/3;uint256 b0=ethShare+(liquidity%3);uint256 b1=ethShare;uint256 b2=ethShare;
-  uint256 tokenShare=tokenBal/3;uint256 tokenRemainder=tokenBal-tokenShare*3;if(tokenRemainder>0)IERC20(token).safeTransfer(0x000000000000000000000000000000000000dEaD,tokenRemainder);
-  uint256 t0=tokenShare;uint256 t1=tokenShare;uint256 t2=tokenShare;
-  IERC20(token).forceApprove(adapters[0],t0);IERC20(token).forceApprove(adapters[1],t1);IERC20(token).forceApprove(adapters[2],t2);
-  ICurveMigrationAdapter(adapters[0]).addLiquidityNative{value:b0}(token,t0,0x000000000000000000000000000000000000dEaD);
-  ICurveMigrationAdapter(adapters[1]).addLiquidityNative{value:b1}(token,t1,0x000000000000000000000000000000000000dEaD);
-  ICurveMigrationAdapter(adapters[2]).addLiquidityNative{value:b2}(token,t2,0x000000000000000000000000000000000000dEaD);
-  IERC20(token).forceApprove(adapters[0],0);IERC20(token).forceApprove(adapters[1],0);IERC20(token).forceApprove(adapters[2],0);
+  uint256 tokenBal=IERC20(token).balanceOf(address(this));
+  uint256 bnbShare=liquidity/selectedCount;uint256 bnbRemainder=liquidity-bnbShare*selectedCount;
+  uint256 tokenShare=tokenBal/selectedCount;uint256 tokenRemainder=tokenBal-tokenShare*selectedCount;
+  if(tokenRemainder>0)IERC20(token).safeTransfer(0x000000000000000000000000000000000000dEaD,tokenRemainder);
+  bool first=true;
+  for(uint256 i;i<3;i++)if((selectedDexMask&(uint8(1)<<i))!=0){
+   uint256 bnbAmount=bnbShare;if(first){bnbAmount+=bnbRemainder;first=false;}
+   IERC20(token).forceApprove(adapters[i],tokenShare);
+   ICurveMigrationAdapter(adapters[i]).addLiquidityNative{value:bnbAmount}(token,tokenShare,0x000000000000000000000000000000000000dEaD);
+   IERC20(token).forceApprove(adapters[i],0);
+  }
   uint256 dust=address(this).balance;if(dust>0){(bool sent,)=payable(treasury).call{value:dust}("");require(sent,"BNB_DUST");}
   uint256 tokenDust=IERC20(token).balanceOf(address(this));if(tokenDust>0)IERC20(token).safeTransfer(treasury,tokenDust);
   emit Graduated(fee,liquidity);

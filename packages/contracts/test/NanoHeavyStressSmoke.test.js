@@ -72,7 +72,7 @@ describe("NanoHeavyStressSmoke — balanced 100B supply and tri-DEX economics", 
     expect(await launchpad.freeCreated(wallets[29].address)).eq(1n);
   });
 
-  it("isolates 92B burns from the 3B market buckets, graduates $51K into three $17K pools, stabilizes at +15% TWAP, then executes 450 buys and exactly three 500k burns", async function () {
+  it("isolates 92B burns from the 3B market buckets, graduates $66K with $51K into three $17K pools plus $15K project fund, stabilizes at +15% TWAP, then executes 450 buys and exactly three 500k burns", async function () {
     this.timeout(240000);
     const { nano, wbnb, venues, controller } = await migrationFixture();
     const vaultAddress = await controller.marketReserveVault();
@@ -96,7 +96,10 @@ describe("NanoHeavyStressSmoke — balanced 100B supply and tri-DEX economics", 
     expect(target).eq(E("0.66"));
     await controller.setProjectManagementWallet(bob.address);
     const projectBefore = await ethers.provider.getBalance(bob.address);
+    await controller.setProjectManagementWallet(bob.address);
+    const projectBefore = await ethers.provider.getBalance(bob.address);
     await controller.connect(alice).buy(0, { value: target * 10000n / 9900n });
+    expect(await ethers.provider.getBalance(bob.address) - projectBefore).eq(E("0.15"));
     expect(await ethers.provider.getBalance(bob.address) - projectBefore).eq(E("0.15"));
     expect(await controller.graduated()).eq(true);
     expect(await nano.postMigrationEnabled()).eq(true);
@@ -182,6 +185,47 @@ describe("NanoHeavyStressSmoke — balanced 100B supply and tri-DEX economics", 
     expect(await nano.totalSupply()).gt(await nano.BURN_FLOOR());
     expect(await nano.balanceOf(treasury.address)).gt(reserveBeforeTax);
     expect(await nano.burnCompleted()).eq(false);
+  });
+
+  it("graduates on exactly the selected 1, 2, or 3 DEX venues with LP burned", async function () {
+    this.timeout(180000);
+    const feed = await deploy("MockPriceFeed", 8, 200_000_000_000n);
+    const sink = await deploy("MockFeeSink");
+    const wbnb = await deploy("MockWBNB");
+    const venues = [];
+    for (let i = 0; i < 3; i++) {
+      const feeSink = await deploy("MockFeeSink");
+      const factory = await deploy("NanoDexFactory", await feeSink.getAddress());
+      const router = await deploy("NanoDexRouter", await factory.getAddress(), await wbnb.getAddress());
+      venues.push({ factory, router });
+    }
+    for (const mask of [1, 3, 7]) {
+      const tokenAdapters = [];
+      for (let i = 0; i < 3; i++) {
+        tokenAdapters.push(await deploy("TriDexRouterAdapter", await venues[i].router.getAddress(), alice.address, await wbnb.getAddress(), treasury.address, true));
+      }
+      const launchpad = await deploy("NanoLaunchpad", await sink.getAddress(), await feed.getAddress(), await Promise.all(tokenAdapters.map(a => a.getAddress())));
+      const tx = await launchpad.connect(alice).createTokenWithDexSelection("Selectable", "SEL", E("1000000000"), 0, 0, 0, mask, { value: E("0.005") });
+      const receipt = await tx.wait();
+      const created = receipt.logs.map(log => { try { return launchpad.interface.parseLog(log); } catch { return null; } }).find(x => x && x.name === "CurveCreated");
+      const tokenAddress = created.args.token, curveAddress = created.args.curve;
+      const curve = await ethers.getContractAt("NanoBondingCurve", curveAddress);
+      expect(await curve.selectedDexMask()).eq(BigInt(mask));
+      await curve.connect(bob).buy(0, { value: E("24.1") });
+      expect(await curve.graduated()).eq(true);
+      const expectedCount = [0, 1, 2].filter(i => (mask & (1 << i)) !== 0).length;
+      let actualCount = 0;
+      for (let i = 0; i < 3; i++) {
+        const pairAddress = await venues[i].factory.getPair(tokenAddress, await wbnb.getAddress());
+        if ((mask & (1 << i)) !== 0) {
+          expect(pairAddress).not.eq(ethers.ZeroAddress);
+          const pair = await ethers.getContractAt("NanoDexPair", pairAddress);
+          expect(await pair.balanceOf(DEAD)).gt(0n);
+          actualCount++;
+        } else expect(pairAddress).eq(ethers.ZeroAddress);
+      }
+      expect(actualCount).eq(expectedCount);
+    }
   });
 
   it("executes the 184,000th burn milestone and clamps totalSupply at exactly 8B", async function () {
