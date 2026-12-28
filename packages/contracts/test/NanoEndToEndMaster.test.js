@@ -91,11 +91,11 @@ describe("NanoEndToEndMaster â adversarial end-to-end integration", functio
       expect(after).gt(before);
       expect(await controller.reserveWei()).gt(0n);
       expect(await controller.quoteBuy(E("0.01"))).gt(0n);
-      expect(await controller.targetBnbWei()).eq(E("0.51"));
+      expect(await controller.targetBnbWei()).eq(E("0.66"));
       await expect(controller.connect(alice).buy(ethers.MaxUint256, { value: E("0.01") })).reverted;
     });
 
-    it("graduates atomically at the $51K net target into three $17K BNB + $17K NANO pools with LP burned", async function () {
+    it("graduates atomically at the $66K gross target into three $17K BNB + $17K NANO pools plus the project fund with LP burned", async function () {
       const { token, wbnb, venues, controller } = await migrationFixture();
       const target = await controller.targetBnbWei();
       const gross = target * 10000n / 9900n;
@@ -444,8 +444,8 @@ it("gives zero cashback eligibility to zero-fee stablecoin routes and enforces H
     });
   });
 
-  describe("H. Treasury 45/22.5/11.25/11.25/10 distribution and MM vault access control", function () {
-    it("splits 45% admin, 22.5% NanoSwap LP, 11.25% PancakeSwap LP, 11.25% Biswap LP and 10% MM vault", async function () {
+  describe("H. Treasury 50/12.5/12.5/12.5/12.5 distribution and MM vault access control", function () {
+    it("splits 50% admin and 12.5% each to NanoSwap LP, PancakeSwap LP, Biswap LP and MM vault", async function () {
       const nano = await deploy("MockERC20", "NANO", "NANO", 18);
       const usdt = await deploy("MockERC20", "USDT", "USDT", 18);
       const sink = await deploy("MockFeeSink");
@@ -462,12 +462,12 @@ it("gives zero cashback eligibility to zero-fee stablecoin routes and enforces H
       await splitter.setMMVault(await vault.getAddress());
       await usdt.transfer(await splitter.getAddress(), E("100"));
       await splitter.distributeTreasury();
-      expect(await usdt.balanceOf(alice.address)).eq(E("45"));
-      expect(await usdt.balanceOf(await vault.getAddress())).eq(E("10"));
-      expect(await usdt.balanceOf(await adapters[0].getAddress())).eq(E("22.5"));
-      expect(await usdt.balanceOf(await adapters[1].getAddress())).eq(E("11.25"));
-      expect(await usdt.balanceOf(await adapters[2].getAddress())).eq(E("11.25"));
-      expect(await nano.balanceOf(DEAD)).eq(E("4.5"));
+      expect(await usdt.balanceOf(alice.address)).eq(E("50"));
+      expect(await usdt.balanceOf(await vault.getAddress())).eq(E("12.5"));
+      expect(await usdt.balanceOf(await adapters[0].getAddress())).eq(E("12.5"));
+      expect(await usdt.balanceOf(await adapters[1].getAddress())).eq(E("12.5"));
+      expect(await usdt.balanceOf(await adapters[2].getAddress())).eq(E("12.5"));
+      expect(await nano.balanceOf(DEAD)).eq(E("3.75"));
     });
 
     it("restricts MM vault rebalancing to owner/keepers and allowlisted routers", async function () {
@@ -480,10 +480,10 @@ it("gives zero cashback eligibility to zero-fee stablecoin routes and enforces H
       await nano.transfer(await vault.getAddress(), E("10"));
       await wbnb.deposit({ value: E("10") });
       await wbnb.transfer(await router.getAddress(), E("10"));
-      await expect(vault.connect(alice).rebalanceSwap(await router.getAddress(), await nano.getAddress(), await wbnb.getAddress(), E("1"), 1, await deadline())).revertedWith("KEEPER");
-      await expect(vault.rebalanceSwap(await other.getAddress(), await nano.getAddress(), await wbnb.getAddress(), E("1"), 1, await deadline())).revertedWith("ROUTER_NOT_ALLOWED");
+      await expect(vault.connect(alice).rebalanceSwap(await router.getAddress(), await nano.getAddress(), await wbnb.getAddress(), E("1"), 1, await deadline(300))).revertedWith("KEEPER");
+      await expect(vault.rebalanceSwap(await other.getAddress(), await nano.getAddress(), await wbnb.getAddress(), E("1"), 1, await deadline(300))).revertedWith("ROUTER_NOT_ALLOWED");
       await vault.setKeeper(alice.address, true);
-      await vault.connect(alice).rebalanceSwap(await router.getAddress(), await nano.getAddress(), await wbnb.getAddress(), E("1"), 1, await deadline());
+      await vault.connect(alice).rebalanceSwap(await router.getAddress(), await nano.getAddress(), await wbnb.getAddress(), E("1"), 1, await deadline(300));
       expect(await wbnb.balanceOf(await vault.getAddress())).gt(0n);
     });
   });

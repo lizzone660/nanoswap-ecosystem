@@ -136,10 +136,10 @@ describe("NanoTokenLifecycle — Milestone 2.5", function () {
     expect(after).gt(before);
     expect(await controller.pendingCurveFees()).eq(0n);
     expect(await controller.quoteBuy(E("1"))).gt(0n);
-    expect(await controller.targetBnbWei()).eq(E("0.51"));
+    expect(await controller.targetBnbWei()).eq(E("0.66"));
   });
 
-  it("graduates from $51K into three equal $17K BNB / $17K NANO liquidity positions and burns every LP", async () => {
+  it("graduates from $66K into three equal $17K BNB / $17K NANO liquidity positions plus project funds and burns every LP", async () => {
     const feed = await deploy("NanoMigrationMockPriceFeed", 8, 100000n * 100000000n);
     const token = await deploy("NanoToken", treasury.address, E("1"));
     const wbnb = await deploy("MockWBNB");
