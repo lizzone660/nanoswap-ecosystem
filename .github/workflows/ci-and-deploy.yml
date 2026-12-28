@@ -13,7 +13,7 @@ on:
         options: [ci, bscTestnet, bscMainnet]
         default: ci
 permissions:
-  contents: read
+  contents: write
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -105,6 +105,7 @@ jobs:
           NANO_BISWAP_ROUTER: ${{ secrets.NANO_BISWAP_ROUTER }}
           NANO_BNB_USD_FEED: ${{ secrets.NANO_BNB_USD_FEED }}
           NANO_ADMIN_PROFIT_WALLET: ${{ secrets.NANO_ADMIN_PROFIT_WALLET }}
+          NANO_KEEPER_SIGNER_ADDRESS: ${{ secrets.NANO_KEEPER_SIGNER_ADDRESS }}
           NANO_CEX_HOT_WALLETS: ${{ secrets.NANO_CEX_HOT_WALLETS }}
         run: pnpm exec hardhat run scripts/deployAll.js --network ${{ inputs.network }}
       - name: Commit generated deployment addresses
