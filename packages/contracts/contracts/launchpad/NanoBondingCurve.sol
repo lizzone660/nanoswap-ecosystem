@@ -7,7 +7,8 @@ import "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 interface IPriceFeed {function latestRoundData() external view returns(uint80,int256,uint256,uint256,uint80);function decimals() external view returns(uint8);}
-interface ICurveMigrationAdapter {function addLiquidityNative(address token,uint256 tokenAmount,address recipient) external payable returns(uint256,uint256,uint256);}
+interface ICurveMigrationAdapter {function addLiquidityNative(address token,uint256 tokenAmount,address recipient) external payable returns(uint256,uint256,uint256);function pairForToken(address token) external view returns(address);function wbnb() external view returns(address);}
+interface ICurveTokenPairRegistrar {function registerDexPair(address pair,address wbnb) external;}
 interface IRegisteredDexPair { function token0() external view returns(address); function token1() external view returns(address); }
 contract NanoCurveToken is ERC20 {
  using SafeERC20 for IERC20;
