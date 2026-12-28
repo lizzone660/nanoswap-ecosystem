@@ -7,7 +7,7 @@ import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 interface INanoMMRouter {
  function getAmountsOut(uint256,address[] calldata) external view returns(uint256[] memory);
- function swapExactTokensForTokens(uint256,uint256,address[] calldata,address,uint256) external returns(uint256[] memory);
+
 }
 contract NanoMMVault is Ownable,ReentrancyGuard {
  using SafeERC20 for IERC20;
@@ -53,11 +53,11 @@ contract NanoMMVault is Ownable,ReentrancyGuard {
   require(bestBuyOut>0&&bestSellOut>=amountIn+minProfit,"NO_ARBITRAGE");
   uint256 beforeB=IERC20(tokenB).balanceOf(address(this));
   IERC20(tokenA).forceApprove(buyRouter,amountIn);
-  INanoMMRouter(buyRouter).swapExactTokensForTokens(amountIn,bestBuyOut*9950/10000,_path(tokenA,tokenB),address(this),deadline);
+  _swapRouter(buyRouter,tokenA,tokenB,amountIn,bestBuyOut*9950/10000,deadline);
   IERC20(tokenA).forceApprove(buyRouter,0);
   uint256 bought=IERC20(tokenB).balanceOf(address(this))-beforeB;require(bought>0,"ZERO_BUY");
   IERC20(tokenB).forceApprove(sellRouter,bought);
-  INanoMMRouter(sellRouter).swapExactTokensForTokens(bought,amountIn+minProfit,_path(tokenB,tokenA),address(this),deadline);
+  _swapRouter(sellRouter,tokenB,tokenA,bought,amountIn+minProfit,deadline);
   IERC20(tokenB).forceApprove(sellRouter,0);
   uint256 finalA=IERC20(tokenA).balanceOf(address(this));
   require(finalA>=initialA+minProfit,"PROFIT_CHECK");
@@ -68,8 +68,14 @@ contract NanoMMVault is Ownable,ReentrancyGuard {
  function _rebalance(address k,address r,address ti,address to,uint256 a,uint256 m,uint256 d) private returns(uint256 out){
   require(r==nanoRouter||r==pancakeRouter||r==biswapRouter,"ROUTER_NOT_ALLOWED");
   require(ti!=address(0)&&to!=address(0)&&ti!=to&&a>0&&d>=block.timestamp&&d<=block.timestamp+300,"TRADE_ARGS");
-  IERC20(ti).forceApprove(r,a);uint256[] memory p=INanoMMRouter(r).swapExactTokensForTokens(a,m,_path(ti,to),address(this),d);IERC20(ti).forceApprove(r,0);
-  out=p[p.length-1];require(out>=m,"MIN_OUT");emit Rebalanced(k,r,ti,to,a,out);
+  IERC20(ti).forceApprove(r,a);out=_swapRouter(r,ti,to,a,m,d);IERC20(ti).forceApprove(r,0);
+  require(out>=m,"MIN_OUT");emit Rebalanced(k,r,ti,to,a,out);
+ }
+ function _swapRouter(address r,address ti,address to,uint256 amount,uint256 minOut,uint256 deadline) private returns(uint256 out){
+  (bool ok,bytes memory data)=r.call(abi.encodeWithSignature("swapExactTokensForTokens(uint256,uint256,address[],address,uint256)",amount,minOut,_path(ti,to),address(this),deadline));
+  if(!ok){assembly{revert(add(data,32),mload(data))}}
+  if(data.length==32) out=abi.decode(data,(uint256));
+  else {uint256[] memory amounts=abi.decode(data,(uint256[]));require(amounts.length>=2,"ROUTER_RESULT");out=amounts[amounts.length-1];}
  }
  receive() external payable {}
 }
