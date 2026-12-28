@@ -272,6 +272,8 @@ it("caps swapback at 0.25% of pool reserve and rejects invalid pairs, over-impac
       const feed = await deploy("MockPriceFeed", 8, 200000000000n);
       const sink = await deploy("MockFeeSink");
       const launch = await deploy("NanoLaunchpad", await sink.getAddress(), await feed.getAddress(), [owner.address, alice.address, bob.address]);
+  const curveTokenDeployer0 = await deploy("NanoCurveTokenDeployer");
+  await launch.setTokenDeployer(await curveTokenDeployer0.getAddress());
       expect(await launch.PROMO_COUNT()).eq(200n);
       expect(await launch.FREE_PER_WALLET()).eq(2n);
       expect(await launch.curveFeeBpsForIndex(1)).eq(0n);
@@ -300,6 +302,8 @@ it("caps swapback at 0.25% of pool reserve and rejects invalid pairs, over-impac
       const wbnb = await deploy("MockWBNB");
       const router = await deploy("NanoDexRouter", await factory.getAddress(), await wbnb.getAddress());
       const launch = await deploy("NanoLaunchpad", await sink.getAddress(), await feed.getAddress(), [await router.getAddress(), await router.getAddress(), await router.getAddress()]);
+  const curveTokenDeployer1 = await deploy("NanoCurveTokenDeployer");
+  await launch.setTokenDeployer(await curveTokenDeployer1.getAddress());
       const suite = await deploy("NanoCreatorSuite", await launch.getAddress(), await sink.getAddress());
       const fee = await suite.feeInWei(200000000n);
       const devBuy = await launch.minimumPromoDevBuyWei();
