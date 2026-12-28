@@ -39,7 +39,7 @@ describe("NanoSwap Milestone 2",function(){
   await expect(t.connect(alice).transfer(bob.address,E("1.1"))).revertedWith("MAX_WALLET");
   await t.connect(bob).transfer(alice.address,E("10"));expect(await t.balanceOf(owner.address)).eq(E("1.2"));expect(await t.balanceOf(treasurySigner.address)).eq(E("0.3"));
  });
- it("graduates atomically with 60/25/15 native liquidity and burns all LP",async()=>{
+ it("graduates atomically with equal one-third native liquidity and burns all LP",async()=>{
   const feed=await deployMock("MockPriceFeed",8,200000000000n),wb=await deployMock("MockWBNB"),sink=treasurySigner.address;
   const f=await deployMock("NanoDexFactory",sink),r=await deployMock("NanoDexRouter",await f.getAddress(),await wb.getAddress());
   const r1=await deployMock("MockV2Router"),r2=await deployMock("MockV2Router");
@@ -49,7 +49,7 @@ describe("NanoSwap Milestone 2",function(){
   const event=receipt.logs.map(x=>{try{return l.interface.parseLog(x)}catch{return null}}).find(x=>x&&x.name==="CurveCreated");const curve=await ethers.getContractAt("NanoBondingCurve",event.args.curve);const token=await ethers.getContractAt("NanoCurveToken",event.args.token);
   expect(await curve.graduated()).eq(true);expect(await token.balanceOf(await curve.getAddress())).eq(0);
   const p=await ethers.getContractAt("NanoDexPair",await f.getPair(await token.getAddress(),await wb.getAddress()));expect(await p.balanceOf(DEAD)).gt(0);
-  const lp1=await r1.balanceOf(DEAD),lp2=await r2.balanceOf(DEAD);expect(lp1).gt(lp2);expect(lp2).gt(0);expect(lp1*3n).eq(lp2*5n);
+  const lp1=await r1.balanceOf(DEAD),lp2=await r2.balanceOf(DEAD);expect(lp1).gt(0);expect(lp2).gt(0);expect(lp1).eq(lp2);
   const after=await ethers.provider.getBalance(sink);expect(after).gt(before);
  });
 

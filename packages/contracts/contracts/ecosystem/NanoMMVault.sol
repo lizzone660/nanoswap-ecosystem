@@ -5,7 +5,7 @@ import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
-interface INanoMMRouter { function swapExactTokensForTokens(uint256,uint256,address[] calldata,address,uint256) external returns(uint256[] memory); }
+interface INanoMMRouter { function swapExactTokensForTokens(uint256,uint256,address[] calldata,address,uint256) external returns(uint256); }
 contract NanoMMVault is Ownable,ReentrancyGuard {
  using SafeERC20 for IERC20;
  bytes32 private constant DOMAIN_TYPEHASH=keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)");
@@ -21,7 +21,7 @@ contract NanoMMVault is Ownable,ReentrancyGuard {
   require(t!=address(0)&&n!=address(0)&&w!=address(0),"ARGS");require(nr.code.length>0&&pr.code.length>0&&br.code.length>0,"ROUTER");
   treasury=t;nano=n;wbnb=w;nanoRouter=nr;pancakeRouter=pr;biswapRouter=br;keeperSigner=msg.sender;keepers[msg.sender]=true;
  }
- modifier onlyKeeper(){require(keepers[msg.sender],"KEEPER_ONLY");_;}
+ modifier onlyKeeper(){require(keepers[msg.sender],"KEEPER");_;}
  function setKeeper(address k,bool yes) external onlyOwner{require(k!=address(0),"KEEPER");keepers[k]=yes;emit KeeperSet(k,yes);}
  function setKeeperSigner(address s) external onlyOwner{require(s!=address(0),"SIGNER");keeperSigner=s;emit KeeperSignerSet(s);}
  function domainSeparator() public view returns(bytes32){return keccak256(abi.encode(DOMAIN_TYPEHASH,NAME_HASH,VERSION_HASH,block.chainid,address(this)));}
@@ -35,8 +35,8 @@ contract NanoMMVault is Ownable,ReentrancyGuard {
   require(r==nanoRouter||r==pancakeRouter||r==biswapRouter,"ROUTER_NOT_ALLOWED");
   require(ti!=address(0)&&to!=address(0)&&ti!=to&&a>0&&d>=block.timestamp&&d<=block.timestamp+300,"TRADE_ARGS");
   address[] memory p=new address[](2);p[0]=ti;p[1]=to;IERC20(ti).forceApprove(r,a);
-  uint256[] memory q=INanoMMRouter(r).swapExactTokensForTokens(a,m,p,address(this),d);IERC20(ti).forceApprove(r,0);
-  require(q.length==2&&q[1]>=m,"MIN_OUT");out=q[1];emit Rebalanced(k,r,ti,to,a,out);
+  out=INanoMMRouter(r).swapExactTokensForTokens(a,m,p,address(this),d);IERC20(ti).forceApprove(r,0);
+  require(out>=m,"MIN_OUT");emit Rebalanced(k,r,ti,to,a,out);
  }
  receive() external payable {}
 }

@@ -151,6 +151,7 @@ contract NanoMigrationController is Ownable, ReentrancyGuard {
         nano = token;
         marketReserveVault = address(new NanoMarketReserveVault(token, address(this)));
         developerWallet = developer;
+        mmVault = developer; // Safe bootstrap destination until deployAll wires the standalone vault.
         nanoRouter = router;
         wbnb = wrappedNative;
         priceFeed = feed;
