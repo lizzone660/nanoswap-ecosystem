@@ -229,6 +229,16 @@ describe("NanoHeavyStressSmoke — balanced 100B supply and tri-DEX economics", 
         } else expect(pairAddress).eq(ethers.ZeroAddress);
       }
       expect(actualCount).eq(expectedCount);
+      expect(await curveToken.activeDexPairCount()).eq(BigInt(expectedCount));
+      const firstSelected = [0, 1, 2].find(i => (mask & (1 << i)) !== 0);
+      if (firstSelected !== undefined) {
+        const primaryAddress = await venues[firstSelected].factory.getPair(tokenAddress, await wbnb.getAddress());
+        expect(await curveToken.primaryDexPair()).eq(primaryAddress);
+      }
+      for (let i = 0; i < 3; i++) {
+        const pairAddress = await venues[i].factory.getPair(tokenAddress, await wbnb.getAddress());
+        expect(await curveToken.isDexPair(pairAddress)).eq((mask & (1 << i)) !== 0);
+      }
     }
   });
 
