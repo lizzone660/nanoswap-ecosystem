@@ -36,7 +36,7 @@ jobs:
           node --check scripts/deployAll.js
           node --check ../global-bridge/GLOBAL_AND_ASIA_LISTING_AUTOMATOR.js
           node --input-type=module --check < ../frontend/src/nanoswap-embed.js
-          python3 -m py_compile ../bots/cex_and_asia_arbitrage_bridge.py ../bots/social_launch_bot.py ../bots/generate_keeper_wallets.py
+          python3 -m py_compile ../bots/cex_and_asia_arbitrage_bridge.py ../bots/social_launch_bot.py ../bots/generate_keeper_wallets.py ../bots/nano_internal_mm_bot.py
           python3 -m unittest discover ../bots -p 'test_*.py'
       - run: pnpm exec hardhat compile
       - name: Enforce EIP-170 deployed bytecode limit and report sizes
