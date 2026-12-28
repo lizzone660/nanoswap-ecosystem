@@ -68,7 +68,7 @@ contract NanoMMVault is Ownable,ReentrancyGuard {
  function _rebalance(address k,address r,address ti,address to,uint256 a,uint256 m,uint256 d) private returns(uint256 out){
   require(r==nanoRouter||r==pancakeRouter||r==biswapRouter,"ROUTER_NOT_ALLOWED");
   require(ti!=address(0)&&to!=address(0)&&ti!=to&&a>0&&d>=block.timestamp&&d<=block.timestamp+300,"TRADE_ARGS");
-  uint256[] memory p=INanoMMRouter(r).swapExactTokensForTokens(a,m,_path(ti,to),address(this),d);IERC20(ti).forceApprove(r,0);
+  IERC20(ti).forceApprove(r,a);uint256[] memory p=INanoMMRouter(r).swapExactTokensForTokens(a,m,_path(ti,to),address(this),d);IERC20(ti).forceApprove(r,0);
   out=p[p.length-1];require(out>=m,"MIN_OUT");emit Rebalanced(k,r,ti,to,a,out);
  }
  receive() external payable {}
