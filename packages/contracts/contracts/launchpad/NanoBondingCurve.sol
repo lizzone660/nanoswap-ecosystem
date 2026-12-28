@@ -43,28 +43,36 @@ contract NanoBondingCurve is Ownable,ReentrancyGuard {
  using SafeERC20 for IERC20;
  uint256 public constant BPS=10_000;uint256 public constant VIRTUAL_BNB=1 ether;uint256 public constant VIRTUAL_TOKEN=1_000_000_000 ether;uint256 public constant TARGET_RESERVE=24 ether;
  address public treasury;address public immutable priceFeed;address public token;uint16 public immutable curveFeeBps;uint256 public immutable migrationFeeUsdE8;
+ uint256 public constant IGNITION_WINDOW_BLOCKS=5;uint256 public constant IGNITION_BUY_CAP_BPS=200;
+ bool public promotionalLaunch;address public launchCreator;uint256 public ignitionBlock;uint256 public ignitionWalletBuyCap;
+ mapping(address=>uint256) public ignitionBought;mapping(address=>uint256) public lastBuyBlock;
  uint256 public reserveWei;uint256 public virtualBnbReserve=VIRTUAL_BNB;uint256 public virtualTokenReserve=VIRTUAL_TOKEN;address[3] public adapters;uint8 public selectedDexMask=7;bool public graduated;
  event Bought(address indexed buyer,uint256 bnbIn,uint256 tokensOut,uint256 fee);event Sold(address indexed seller,uint256 tokensIn,uint256 bnbOut,uint256 fee);event Graduated(uint256 feeWei,uint256 liquidityWei);
  constructor(address sink,address feed,uint16 feeBps,uint256 migrationUsdE8,address[3] memory venues) Ownable(msg.sender) {
   require(sink!=address(0)&&feed!=address(0)&&feeBps<=25&&migrationUsdE8>0,"ARGS");treasury=sink;priceFeed=feed;curveFeeBps=feeBps;migrationFeeUsdE8=migrationUsdE8;adapters=venues;
  }
- function bindToken(address t) external onlyOwner {require(token==address(0)&&t!=address(0),"BOUND");token=t;}
+ function bindToken(address t,bool promotional_,address creator_) external onlyOwner {
+  require(token==address(0)&&t!=address(0)&&creator_!=address(0),"BOUND");token=t;promotionalLaunch=promotional_;launchCreator=creator_;
+  ignitionWalletBuyCap=Math.mulDiv(IERC20(t).totalSupply(),IGNITION_BUY_CAP_BPS,BPS);require(ignitionWalletBuyCap>0,"IGNITION_CAP");
+ }
  function setSelectedDexMask(uint8 mask) external onlyOwner {require(!graduated&&mask>0&&mask<=7,"DEX_MASK");selectedDexMask=mask;}
  function quoteBuy(uint256 amount) public view returns(uint256){return Math.mulDiv(virtualTokenReserve,amount,virtualBnbReserve+amount);}
  function quoteSell(uint256 amount) public view returns(uint256){return Math.mulDiv(virtualBnbReserve,amount,virtualTokenReserve+amount);}
  function buy(uint256 minTokensOut) external payable nonReentrant returns(uint256){return _buy(msg.sender,minTokensOut);}
  function buyFor(address receiver,uint256 minTokensOut) external payable nonReentrant returns(uint256){require(receiver!=address(0),"RECEIVER");return _buy(receiver,minTokensOut);}
  function _buy(address receiver,uint256 minOut) private returns(uint256 received) {
-  require(!graduated&&token!=address(0)&&msg.value>0,"STATE");uint256 fee=Math.mulDiv(msg.value,curveFeeBps,BPS);uint256 netBnb=msg.value-fee;uint256 grossTokens=quoteBuy(netBnb);
+  require(!graduated&&token!=address(0)&&msg.value>0,"STATE");if(ignitionBlock==0)ignitionBlock=block.number;uint256 fee=Math.mulDiv(msg.value,curveFeeBps,BPS);uint256 netBnb=msg.value-fee;uint256 grossTokens=quoteBuy(netBnb);
   require(grossTokens>0&&IERC20(token).balanceOf(address(this))>=grossTokens,"INVENTORY");
   virtualBnbReserve+=netBnb;virtualTokenReserve-=grossTokens;reserveWei+=netBnb;
   if(fee>0){(bool ok,)=payable(treasury).call{value:fee}("");require(ok,"FEE_TRANSFER");}
   uint256 beforeBal=IERC20(token).balanceOf(receiver);IERC20(token).safeTransfer(receiver,grossTokens);received=IERC20(token).balanceOf(receiver)-beforeBal;
-  require(received>=minOut,"MIN_TOKENS_OUT");emit Bought(receiver,msg.value,received,fee);
+  require(received>=minOut,"MIN_TOKENS_OUT");
+  if(promotionalLaunch&&receiver!=launchCreator&&block.number<ignitionBlock+IGNITION_WINDOW_BLOCKS){uint256 nextBought=ignitionBought[receiver]+received;require(nextBought<=ignitionWalletBuyCap,"IGNITION_MAX_BUY");ignitionBought[receiver]=nextBought;}
+  lastBuyBlock[receiver]=block.number;emit Bought(receiver,msg.value,received,fee);
   if(reserveWei>=TARGET_RESERVE)_graduate();
  }
  function sell(uint256 amount,uint256 minBnbOut) external nonReentrant returns(uint256 out) {
-  require(!graduated&&token!=address(0)&&amount>0,"STATE");uint256 beforeBal=IERC20(token).balanceOf(address(this));IERC20(token).safeTransferFrom(msg.sender,address(this),amount);uint256 curveTokens=IERC20(token).balanceOf(address(this))-beforeBal;
+  require(!graduated&&token!=address(0)&&amount>0,"STATE");require(lastBuyBlock[msg.sender]!=block.number,"SAME_BLOCK_DUMP");uint256 beforeBal=IERC20(token).balanceOf(address(this));IERC20(token).safeTransferFrom(msg.sender,address(this),amount);uint256 curveTokens=IERC20(token).balanceOf(address(this))-beforeBal;
   require(curveTokens>0,"ZERO_CURVE_INPUT");uint256 grossBnb=quoteSell(curveTokens);uint256 fee=Math.mulDiv(grossBnb,curveFeeBps,BPS);out=grossBnb-fee;
   require(grossBnb<=reserveWei&&out>=minBnbOut&&grossBnb<=address(this).balance,"MIN_BNB_OUT");
   virtualTokenReserve+=curveTokens;virtualBnbReserve-=grossBnb;reserveWei-=grossBnb;

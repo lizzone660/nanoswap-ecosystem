@@ -280,11 +280,13 @@ it("caps swapback at 0.25% of pool reserve and rejects invalid pairs, over-impac
       expect(await launch.migrationFeeUsdE8ForIndex(5999)).eq(150000000n);
       expect(await launch.migrationFeeUsdE8ForIndex(6000)).eq(200000000n);
       const minBuy = await launch.minimumDevBuyWei();
+      const promoMinBuy = await launch.minimumPromoDevBuyWei();
       expect(minBuy).eq(E("0.005"));
-      await expect(launch.connect(alice).createToken("Underpaid", "LOW", E("10000000"), 0, 0, 0, { value: minBuy - 1n })).revertedWith("DEV_BUY");
-      await launch.connect(alice).createToken("Promo One", "P1", E("10000000"), 0, 0, 0, { value: minBuy });
-      await launch.connect(alice).createToken("Promo Two", "P2", E("10000000"), 0, 0, 0, { value: minBuy });
-      await expect(launch.connect(alice).createToken("Promo Three", "P3", E("1000000"), 0, 0, 0, { value: minBuy })).revertedWith("FREE_LIMIT");
+      expect(promoMinBuy).eq(E("0.0125"));
+      await expect(launch.connect(alice).createToken("Underpaid", "LOW", E("1000000000"), 0, 0, 0, { value: promoMinBuy - 1n })).revertedWith("PROMO_DEV_BUY");
+      await launch.connect(alice).createToken("Promo One", "P1", E("1000000000"), 0, 0, 0, { value: promoMinBuy });
+      await launch.connect(alice).createToken("Promo Two", "P2", E("1000000000"), 0, 0, 0, { value: promoMinBuy });
+      await expect(launch.connect(alice).createToken("Promo Three", "P3", E("1000000"), 0, 0, 0, { value: promoMinBuy })).revertedWith("FREE_LIMIT");
       expect(await launch.totalCreated()).eq(2n);
       expect(await launch.freeCreated(alice.address)).eq(2n);
       await expect(launch.curveFeeBpsForIndex(0)).revertedWith("INDEX");
@@ -299,8 +301,8 @@ it("caps swapback at 0.25% of pool reserve and rejects invalid pairs, over-impac
       const launch = await deploy("NanoLaunchpad", await sink.getAddress(), await feed.getAddress(), [await router.getAddress(), await router.getAddress(), await router.getAddress()]);
       const suite = await deploy("NanoCreatorSuite", await launch.getAddress(), await sink.getAddress());
       const fee = await suite.feeInWei(200000000n);
-      const devBuy = await launch.minimumDevBuyWei();
-      expect(devBuy).eq(E("0.005"));
+      const devBuy = await launch.minimumPromoDevBuyWei();
+      expect(devBuy).eq(E("0.0125"));
       const tx = await suite.connect(alice).launchBundledToken("Bundle", "BND", E("1000000000"), 0, 0, 200, [bob.address], [E("0.001")], 1, { value: fee + devBuy + E("0.001") });
       const receipt = await tx.wait();
       const event = receipt.logs.map(l => { try { return suite.interface.parseLog(l); } catch { return null; } }).find(x => x && x.name === "TokenBundled");

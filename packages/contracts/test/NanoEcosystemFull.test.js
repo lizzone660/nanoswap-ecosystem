@@ -77,7 +77,7 @@ it("charges early unstaking and mints the USD-priced ERC721 VIP pass",async func
  });
  it("creates a bundled token with creator ownership and a Block-0 wallet buy",async function(){
   const launch=await deploy("NanoLaunchpad",await sink.getAddress(),await feed.getAddress(),[await router.getAddress(),await router.getAddress(),await router.getAddress()]);
-  const suite=await deploy("NanoCreatorSuite",await launch.getAddress(),await sink.getAddress());const fee=await suite.feeInWei(200_000_000n),devBuy=await launch.minimumDevBuyWei(),walletBuy=E("0.01");expect(devBuy).eq(E("10") / 600n);
+  const suite=await deploy("NanoCreatorSuite",await launch.getAddress(),await sink.getAddress());const fee=await suite.feeInWei(200_000_000n),devBuy=await launch.minimumPromoDevBuyWei(),walletBuy=E("0.01");expect(devBuy).eq(E("25") / 600n);
   const tx=await suite.connect(alice).launchBundledToken("Creator Token","CRT",E("1000000000"),0,0,200,[bob.address],[walletBuy],1,{value:fee+devBuy+walletBuy});const receipt=await tx.wait();
   const event=receipt.logs.map(l=>{try{return suite.interface.parseLog(l)}catch{return null}}).find(x=>x&&x.name==="TokenBundled");
   expect(event).to.not.equal(undefined);const token=await ethers.getContractAt("NanoCurveToken",event.args.token);expect(await token.creator()).eq(alice.address);expect(await token.balanceOf(bob.address)).to.be.gt(0);expect(await launch.freeCreated(alice.address)).eq(1);
