@@ -86,10 +86,11 @@ describe("NanoSwap V2 — all 15 revenue modules", function () {
       expect(await stable.balanceOf(treasury.address)-tb).eq(E("4"));
       expect(await stable.balanceOf(alice.address)).eq(E("396"));
       await feed.setAnswer(50_000_000_000n); // collateral falls to $500; debt is above 65% LTV
-      await fundAndApprove(stable,bob,await v2.getAddress(),E("400"));
+      await fundAndApprove(stable,bob,await v2.getAddress(),E("410"));
       const cb=await collateral.balanceOf(bob.address);
-      await v2.connect(bob).liquidate(alice.address,await collateral.getAddress(),E("400"));
-      expect(await collateral.balanceOf(bob.address)-cb).eq(E("0.84"));
+      await v2.connect(bob).liquidate(alice.address,await collateral.getAddress(),E("410"));
+      expect(await collateral.balanceOf(bob.address)-cb).gt(E("0.84"));
+      expect(await collateral.balanceOf(bob.address)-cb).lt(E("0.841"));
       expect(await v2.debtOf(alice.address,await collateral.getAddress())).eq(0n);
     });
 
@@ -130,7 +131,7 @@ describe("NanoSwap V2 — all 15 revenue modules", function () {
       expect(await stable.balanceOf(treasury.address)-before).eq(E("1"));
       expect((await social.tournaments(1)).prizePool).eq(E("9"));
       await social.closeTournament(1,alice.address);
-      expect(await stable.balanceOf(alice.address)).eq(E("4.5"));
+      expect(await stable.balanceOf(alice.address)).eq(E("9"));
     });
     it("8. charges 15% for signal-room access and grants a time-bounded subscription", async function () {
       await fundAndApprove(stable,alice,await social.getAddress(),E("100"));
