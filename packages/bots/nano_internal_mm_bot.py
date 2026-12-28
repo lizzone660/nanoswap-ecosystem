@@ -36,11 +36,15 @@ ROUTER_ABI = [
 VAULT_ABI = [
     {"type":"function","name":"keeperSigner","stateMutability":"view","inputs":[],"outputs":[{"type":"address"}]},
     {"type":"function","name":"keeperNonces","stateMutability":"view","inputs":[{"name":"keeper","type":"address"}],"outputs":[{"type":"uint256"}]},
-    {"type":"function","name":"executeSignedRebalance","stateMutability":"nonpayable","inputs":[{"name":"keeper","type":"address"},{"name":"router","type":"address"},{"name":"tokenIn","type":"address"},{"name":"tokenOut","type":"address"},{"name":"amountIn","type":"uint256"},{"name":"minOut","type":"uint256"},{"name":"deadline","type":"uint256"},{"name":"nonce","type":"uint256"},{"name":"signature","type":"bytes"}],"outputs":[{"type":"uint256"}]}
+    {"type":"function","name":"executeSignedTriDexArbitrage","stateMutability":"nonpayable","inputs":[{"name":"keeper","type":"address"},{"name":"tokenA","type":"address"},{"name":"tokenB","type":"address"},{"name":"amountIn","type":"uint256"},{"name":"minProfit","type":"uint256"},{"name":"deadline","type":"uint256"},{"name":"nonce","type":"uint256"},{"name":"sig","type":"bytes"}],"outputs":[{"type":"uint256"}]}
 ]
 CURVE_ABI = [
     {"type":"function","name":"buy","stateMutability":"payable","inputs":[{"name":"minNanoOut","type":"uint256"}],"outputs":[{"type":"uint256"}]}
 ]
+ARBITRAGE_TYPES = {
+    "EIP712Domain":[{"name":"name","type":"string"},{"name":"version","type":"string"},{"name":"chainId","type":"uint256"},{"name":"verifyingContract","type":"address"}],
+    "TriDexArbitrage":[{"name":"keeper","type":"address"},{"name":"tokenA","type":"address"},{"name":"tokenB","type":"address"},{"name":"amountIn","type":"uint256"},{"name":"minProfit","type":"uint256"},{"name":"deadline","type":"uint256"},{"name":"nonce","type":"uint256"}]
+}
 REBALANCE_TYPES = {
     "EIP712Domain":[{"name":"name","type":"string"},{"name":"version","type":"string"},{"name":"chainId","type":"uint256"},{"name":"verifyingContract","type":"address"}],
     "Rebalance":[{"name":"keeper","type":"address"},{"name":"router","type":"address"},{"name":"tokenIn","type":"address"},{"name":"tokenOut","type":"address"},{"name":"amountIn","type":"uint256"},{"name":"minOut","type":"uint256"},{"name":"deadline","type":"uint256"},{"name":"nonce","type":"uint256"}]
@@ -65,6 +69,12 @@ def derive_account(mnemonic: str, index: int):
     from eth_account import Account
     Account.enable_unaudited_hdwallet_features()
     return Account.from_mnemonic(mnemonic,account_path=f"m/44'/60'/0'/0/{index}")
+
+
+def sign_arbitrage(master: Any, chain_id: int, vault: str, message: dict[str, Any]) -> bytes:
+    from eth_account.messages import encode_typed_data
+    typed={"types":ARBITRAGE_TYPES,"primaryType":"TriDexArbitrage","domain":{"name":"NanoMMVault","version":"1","chainId":chain_id,"verifyingContract":vault},"message":message}
+    return master.sign_message(encode_typed_data(full_message=typed)).signature
 
 
 def sign_rebalance(master: Any, chain_id: int, vault: str, message: dict[str, Any]) -> bytes:
@@ -136,7 +146,7 @@ def run_once(w3, mnemonic: str, execute: bool, available_gas_usd: float) -> dict
         ("pancakeswap",os.getenv("NANO_PANCAKE_ROUTER","")),
         ("biswap",os.getenv("NANO_BISWAP_ROUTER","")),
     ]
-    quotes=[]
+    venues=[]
     path=[token_in,token_out]
     for name,address in router_values:
         if not address:
@@ -144,25 +154,38 @@ def run_once(w3, mnemonic: str, execute: bool, available_gas_usd: float) -> dict
         router_address=Web3.to_checksum_address(address)
         try:
             router=w3.eth.contract(address=router_address,abi=ROUTER_ABI)
-            quote=router.functions.getAmountsOut(amount,path).call()[-1]
-            quotes.append((quote,name,router_address))
+            buy_quote=router.functions.getAmountsOut(amount,path).call()[-1]
+            venues.append((name,router_address,router,buy_quote))
         except Exception as exc:
             LOG.warning("Venue quote failed venue=%s error=%s",name,type(exc).__name__)
-    if not quotes:
-        result["reason"]="No DEX venue returned a valid quote"
+    if not venues:
+        result["reason"]="No DEX venue returned a valid buy quote"
         return result
-    quote,name,router_address=max(quotes,key=lambda item:item[0])
-    slippage=int(os.getenv("KEEPER_SLIPPAGE_BPS","50"))
-    if slippage<0 or slippage>300:
-        raise ValueError("KEEPER_SLIPPAGE_BPS must be between 0 and 300")
-    min_out=quote*(10_000-slippage)//10_000
+    best_buy=max(venues,key=lambda item:item[3])
+    best_buy_out=best_buy[3]
+    reverse_path=[token_out,token_in]
+    sell_quotes=[]
+    for name,address,router,_ in venues:
+        try:
+            sell_quote=router.functions.getAmountsOut(best_buy_out,reverse_path).call()[-1]
+            sell_quotes.append((sell_quote,name,address))
+        except Exception as exc:
+            LOG.warning("Reverse venue quote failed venue=%s error=%s",name,type(exc).__name__)
+    if not sell_quotes:
+        result["reason"]="No DEX venue returned a valid reverse quote"
+        return result
+    best_sell=max(sell_quotes,key=lambda item:item[0])
+    min_profit=max(1,amount*int(os.getenv("KEEPER_MIN_PROFIT_BPS","25"))//10_000)
+    if best_sell[0] < amount+min_profit:
+        result.update({"reason":"No profitable cross-DEX round trip","bestBuyVenue":best_buy[0],"bestSellVenue":best_sell[1],"estimatedProfit":best_sell[0]-amount})
+        return result
     deadline=int(time.time())+180
     nonce=vault.functions.keeperNonces(keeper.address).call()
-    message={"keeper":keeper.address,"router":router_address,"tokenIn":token_in,"tokenOut":token_out,"amountIn":amount,"minOut":min_out,"deadline":deadline,"nonce":nonce}
-    signature=sign_rebalance(master,w3.eth.chain_id,vault_address,message)
-    result.update({"action":"tri_dex_best_quote_rebalance","venue":name,"router":router_address,"amountIn":amount,"quotedOut":quote,"minOut":min_out,"slippageBps":slippage,"nonce":nonce})
+    message={"keeper":keeper.address,"tokenA":token_in,"tokenB":token_out,"amountIn":amount,"minProfit":min_profit,"deadline":deadline,"nonce":nonce}
+    signature=sign_arbitrage(master,w3.eth.chain_id,vault_address,message)
+    result.update({"action":"signed_tri_dex_arbitrage","buyVenue":best_buy[0],"sellVenue":best_sell[1],"amountIn":amount,"quotedBuyOut":best_buy_out,"quotedSellOut":best_sell[0],"minProfit":min_profit,"nonce":nonce})
     if execute:
-        receipt=signed_send(w3,keeper,vault.functions.executeSignedRebalance(keeper.address,router_address,token_in,token_out,amount,min_out,deadline,nonce,signature))
+        receipt=signed_send(w3,keeper,vault.functions.executeSignedTriDexArbitrage(keeper.address,token_in,token_out,amount,min_profit,deadline,nonce,signature))
         result.update({"executed":True,"transactionHash":receipt.transactionHash.hex(),"blockNumber":receipt.blockNumber})
     return result
 
