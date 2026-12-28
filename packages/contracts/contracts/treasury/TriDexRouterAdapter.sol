@@ -4,7 +4,9 @@ import "@openzeppelin/contracts/access/Ownable.sol";
 import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+interface INanoV2Factory { function getPair(address,address) external view returns(address); }
 interface INanoV2Router {
+ function factory() external view returns(address);
  function getAmountsOut(uint256,address[] calldata) external view returns(uint256[] memory);
  function swapExactTokensForTokens(uint256,uint256,address[] calldata,address,uint256) external returns(uint256[] memory);
  function addLiquidity(address,address,uint256,uint256,uint256,uint256,address,uint256) external returns(uint256,uint256,uint256);
@@ -25,6 +27,7 @@ contract TriDexRouterAdapter is Ownable,ReentrancyGuard {
  }
  modifier onlyTreasury(){require(msg.sender==treasury,"TREASURY_ONLY");_;}
  function setSlippageBps(uint16 value) external onlyOwner {require(value<=1000,"SLIPPAGE");slippageBps=value;}
+ function pairForToken(address token) external view returns(address pair) { require(token!=address(0),"TOKEN"); address f=INanoV2Router(router).factory(); require(f!=address(0),"FACTORY"); pair=INanoV2Factory(f).getPair(token,wbnb); require(pair!=address(0)&&pair.code.length>0,"PAIR_MISSING"); }
  function addLiquidityFromTreasury(address asset,uint256 amount,address recipient) external onlyTreasury nonReentrant returns(uint256 usedAsset,uint256 usedNano) {
   require(asset!=address(0)&&asset!=nano&&asset!=wbnb&&amount>1&&recipient==DEAD,"ARGS");
   IERC20(asset).safeTransferFrom(msg.sender,address(this),amount);
