@@ -331,6 +331,8 @@ describe("NanoHeavyStressSmoke — balanced 100B supply and tri-DEX economics", 
       for (const key of ["treasury", "nano", "factory", "nanoRouter", "launchpad", "migrationController", "marketReserveVault", "tokenLiquidityExecutor", "aggregator"]) {
         expect(ethers.isAddress(deployed[key]), `${key} address`).eq(true);
       }
+      for (const key of ["defiVaults", "socialFi", "commerceB2B"]) expect(ethers.isAddress(deployed.v2[key]), `v2.${key} address`).eq(true);
+      for (const key of ["nano", "pancakeswap", "biswap"]) expect(ethers.isAddress(deployed.routers[key]), `routers.${key} address`).eq(true);
       for (const key of ["botRouter", "creatorSuite", "lens", "smartOrders", "arenaStaking", "rebateAndAsiaHub", "mmVault"]) {
         expect(ethers.isAddress(deployed.ecosystem[key]), `${key} address`).eq(true);
       }

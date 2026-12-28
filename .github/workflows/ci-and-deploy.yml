@@ -35,7 +35,7 @@ jobs:
         run: |
           node --check scripts/deployAll.js
           node --check ../global-bridge/GLOBAL_AND_ASIA_LISTING_AUTOMATOR.js
-          python3 -m py_compile ../bots/cex_and_asia_arbitrage_bridge.py
+          node --input-type=module --check < ../frontend/src/nanoswap-embed.js\n          python3 -m py_compile ../bots/cex_and_asia_arbitrage_bridge.py ../bots/social_launch_bot.py ../bots/generate_keeper_wallets.py\n          python3 -m unittest discover ../bots -p 'test_*.py'
       - run: pnpm exec hardhat compile
       - name: Enforce EIP-170 deployed bytecode limit and report sizes
         run: |
@@ -105,6 +105,15 @@ jobs:
           NANO_ADMIN_PROFIT_WALLET: ${{ secrets.NANO_ADMIN_PROFIT_WALLET }}
           NANO_CEX_HOT_WALLETS: ${{ secrets.NANO_CEX_HOT_WALLETS }}
         run: pnpm exec hardhat run scripts/deployAll.js --network ${{ inputs.network }}
+      - name: Commit generated deployment addresses
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add packages/frontend/src/config/deployedAddresses.json
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(deploy): update deployed addresses [skip ci]"
+            git push origin HEAD:main
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: nanoswap-deployed-addresses-${{ inputs.network }}
