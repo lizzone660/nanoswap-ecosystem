@@ -90,7 +90,9 @@ contract NanoMigrationController is Ownable, ReentrancyGuard {
     using SafeERC20 for IERC20;
 
     uint256 public constant BPS = 10_000;
-    uint256 public constant TARGET_USD = 51_000 ether;
+    uint256 public constant TARGET_USD = 66_000 ether;
+    uint256 public constant PROJECT_MANAGEMENT_USD = 15_000 ether;
+    uint256 public constant LIQUIDITY_GRADUATION_USD = 51_000 ether;
     uint256 public constant VENUE_BNB_USD = 17_000 ether;
     uint256 public constant VENUE_NANO_USD = 17_000 ether;
     uint256 public constant BURN_RESERVE = 92_000_000_000 ether;
@@ -109,6 +111,7 @@ contract NanoMigrationController is Ownable, ReentrancyGuard {
 
     address public immutable nano;
     address public immutable developerWallet;
+    address public projectManagementWallet;
     address public immutable nanoRouter;
     address public immutable wbnb;
     address public immutable priceFeed;
@@ -143,6 +146,8 @@ contract NanoMigrationController is Ownable, ReentrancyGuard {
     event Graduated(uint256 bnbPerVenue, uint256 nanoPerVenue, uint256 nanoPriceUsdE18);
     event TwapObserved(uint256 spotPrice, uint256 twapPrice, uint256 elapsed, uint256 samples);
     event Stabilized(uint256 nanoSold, uint256 bnbReceived, uint256 twapPrice, uint256 marketReserve);
+    event ProjectManagementWalletSet(address indexed wallet);
+    event ProjectManagementFunded(address indexed wallet, uint256 bnbAmount, uint256 usdValue);
     event RewardsHubSet(address indexed hub);
     event RewardsVaultFunded(address indexed hub, uint256 amount);
 
@@ -151,6 +156,7 @@ contract NanoMigrationController is Ownable, ReentrancyGuard {
         nano = token;
         marketReserveVault = address(new NanoMarketReserveVault(token, address(this)));
         developerWallet = developer;
+        projectManagementWallet = developer;
         mmVault = developer; // Safe bootstrap destination until deployAll wires the standalone vault.
         nanoRouter = router;
         wbnb = wrappedNative;
@@ -171,6 +177,12 @@ contract NanoMigrationController is Ownable, ReentrancyGuard {
     }
 
     function setMMVault(address vault) external onlyOwner { require(vault != address(0), "MM_VAULT"); mmVault = vault; }
+
+    function setProjectManagementWallet(address wallet) external onlyOwner {
+        require(wallet != address(0), "PROJECT_WALLET");
+        projectManagementWallet = wallet;
+        emit ProjectManagementWalletSet(wallet);
+    }
 
     function setRewardsHub(address hub) external onlyOwner {
         require(hub != address(0) && hub.code.length > 0, "REWARDS_HUB");
@@ -255,7 +267,12 @@ contract NanoMigrationController is Ownable, ReentrancyGuard {
         uint256 nanoPriceUsdE18 = Math.mulDiv(virtualBnbReserve, bnbUsdE18, virtualNanoReserve);
         require(nanoPriceUsdE18 > 0, "NANO_PRICE_ZERO");
         uint256 nanoPerVenue = Math.mulDiv(VENUE_NANO_USD, 1 ether, nanoPriceUsdE18);
-        require(reserveWei >= bnbPerVenue * 3, "BNB_RESERVE_SHORT");
+        uint256 liquidityBnb = bnbPerVenue * 3;
+        uint256 graduationTarget = targetBnbWei();
+        require(reserveWei >= graduationTarget && graduationTarget >= liquidityBnb, "BNB_RESERVE_SHORT");
+        // Allocate the exact rounding remainder to the project fund so the two destinations sum to the target.
+        uint256 projectFundBnb = graduationTarget - liquidityBnb;
+        require(address(this).balance >= graduationTarget, "GRADUATION_BALANCE_SHORT");
         require(nanoPerVenue * 3 <= INanoMarketReserveVault(marketReserveVault).liquidityRemaining(), "NANO_RESERVE_SHORT");
 
         graduated = true;
@@ -265,7 +282,10 @@ contract NanoMigrationController is Ownable, ReentrancyGuard {
             INanoMigrationAdapter(adapters[i]).addLiquidityNative{value: bnbPerVenue}(nano, nanoPerVenue, DEAD);
             IERC20(nano).forceApprove(adapters[i], 0);
         }
-        reserveWei -= bnbPerVenue * 3;
+        reserveWei -= graduationTarget;
+        (bool projectFundPaid,) = payable(projectManagementWallet).call{value: projectFundBnb}("");
+        require(projectFundPaid, "PROJECT_FUND_PAYOUT");
+        emit ProjectManagementFunded(projectManagementWallet, projectFundBnb, PROJECT_MANAGEMENT_USD);
         marketReserve = INanoMarketReserveVault(marketReserveVault).stabilizationRemaining();
         INanoMigrationToken(nano).enablePostMigration();
         referencePrice = _spotPriceBnbPerNano();

@@ -479,12 +479,11 @@ it("gives zero cashback eligibility to zero-fee stablecoin routes and enforces H
       const vault = await deploy("NanoMMVault", await sink.getAddress(), await nano.getAddress(), await wbnb.getAddress(), await router.getAddress(), await router.getAddress(), await router.getAddress());
       await nano.transfer(await vault.getAddress(), E("10"));
       await wbnb.deposit({ value: E("10") });
-      await wbnb.transfer(await other.getAddress(), E("10"));
+      await wbnb.transfer(await router.getAddress(), E("10"));
       await expect(vault.connect(alice).rebalanceSwap(await router.getAddress(), await nano.getAddress(), await wbnb.getAddress(), E("1"), 1, await deadline())).revertedWith("KEEPER");
       await expect(vault.rebalanceSwap(await other.getAddress(), await nano.getAddress(), await wbnb.getAddress(), E("1"), 1, await deadline())).revertedWith("ROUTER_NOT_ALLOWED");
       await vault.setKeeper(alice.address, true);
-      await vault.setRouter(await other.getAddress(), true);
-      await vault.connect(alice).rebalanceSwap(await other.getAddress(), await nano.getAddress(), await wbnb.getAddress(), E("1"), 1, await deadline());
+      await vault.connect(alice).rebalanceSwap(await router.getAddress(), await nano.getAddress(), await wbnb.getAddress(), E("1"), 1, await deadline());
       expect(await wbnb.balanceOf(await vault.getAddress())).gt(0n);
     });
   });
