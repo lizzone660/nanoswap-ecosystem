@@ -49,11 +49,11 @@ describe("NanoSwap 24-hour / 6,000-token deterministic VM stress and accounting 
     const modules = [
       { name: "MEV bid rebate", notional: USD(100), treasury: USD(50), beneficiary: USD(50) },
       { name: "EIP-712 gasless swap", notional: USD(100), relayer: bps(USD(100), 25) },
-      { name: "LP reward compounding", notional: USD(200), treasury: bps(USD(100), 300), lpRemainder: USD(97) },
+      { name: "LP reward compounding", notional: USD(200), treasury: bps(USD(100), 300) + bps(USD(100), 300), lpRemainder: USD(194) },
       { name: "Oracle lending / origination", notional: USD(400), treasury: bps(USD(400), 100), borrowerNet: USD(396) },
       { name: "Covered-call option fee", notional: USD(10), treasury: bps(USD(10), 50), writerNet: USD("9.95") },
       { name: "Social launch registration", notional: USD(2), treasury: USD(2) },
-      { name: "Tournament entries", notional: USD(10), treasury: bps(USD(10), 100), prizePool: USD(9) },
+      { name: "Tournament entries", notional: USD(10), treasury: bps(USD(10), 1000), prizePool: USD(9) },
       { name: "Signal-room subscription", notional: USD(100), treasury: bps(USD(100), 1500), providerNet: USD(85) },
       { name: "Bilateral OTC escrow", notional: USD(1100), treasury: bps(USD(100), 50), treasuryAsset: bps(USD(1000), 50), sellerNet: USD("99.5"), buyerAssetNet: USD(995) },
       { name: "Payroll streaming", notional: USD(1000), treasury: bps(USD(1000), 25), recipientNet: USD("997.5") },
@@ -144,13 +144,13 @@ describe("NanoSwap 24-hour / 6,000-token deterministic VM stress and accounting 
     expect(mmVault).eq(USD(10_800_000));
     expect(admin+nanoLp+pancakeLp+biswapLp+mmVault).eq(coreTax);
     expect(moduleNotional).eq(USD(3_185_280));
-    expect(moduleTreasuryStable).eq(USD(202_032));
+    expect(moduleTreasuryStable).eq(USD(204_192));
     expect(moduleTreasuryAsset).eq(USD(3_600)); // 3,600 OTC asset tokens, marked at $1 each.
     expect(moduleBeneficiary).eq(USD(36_000));
     expect(moduleRelayer).eq(USD(180));
     expect(moduleAffiliate).eq(USD(7_200));
     expect(moduleTotals).length(15);
-    expect(moduleTreasuryStable+moduleTreasuryAsset).eq(USD(205_632));
+    expect(moduleTreasuryStable+moduleTreasuryAsset).eq(USD(207_792));
     expect(burnMilestones).eq(EXPECTED_BURN_MILESTONES);
     expect(startSupply-endSupply).eq(EXPECTED_BURN);
     expect(await token.txCount()).eq(36000n);
