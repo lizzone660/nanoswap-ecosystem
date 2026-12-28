@@ -106,8 +106,12 @@ describe("NanoCurveToken immutable protocol DEX tax", function () {
   it("rejects pair registration unless the pair contains this token and the registered WBNB", async function () {
     const ctx = await fixture(1);
     const wrong = await deploy("MockWBNB");
+    const sink = await deploy("MockFeeSink");
+    const factory = await deploy("NanoDexFactory", await sink.getAddress());
+    await factory.createPair(await ctx.token.getAddress(), await wrong.getAddress());
+    const wrongPair = await factory.getPair(await ctx.token.getAddress(), await wrong.getAddress());
     await expect(
-      ctx.token.connect(ctx.owner).registerDexPair(await ctx.pairs[0].getAddress(), await wrong.getAddress())
-    ).revertedWith("PAIR_ARGS");
+      ctx.token.connect(ctx.owner).registerDexPair(wrongPair, await ctx.wbnb.getAddress())
+    ).revertedWith("PAIR_ASSETS");
   });
 });
