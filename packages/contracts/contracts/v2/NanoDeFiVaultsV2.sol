@@ -95,8 +95,12 @@ contract NanoDeFiVaultsV2 is NanoV2Base {
         _sendFee(tokenA,feeA); _sendFee(tokenB,feeB);
         IERC20(tokenA).forceApprove(router,amountA-feeA);
         IERC20(tokenB).forceApprove(router,amountB-feeB);
-        (,,liquidity)=INanoV2Router(router).addLiquidity(tokenA,tokenB,amountA-feeA,amountB-feeB,minA,minB,msg.sender,deadline);
+        (uint256 usedA,uint256 usedB,uint256 lp)=INanoV2Router(router).addLiquidity(tokenA,tokenB,amountA-feeA,amountB-feeB,minA,minB,msg.sender,deadline);
+        require(usedA<=amountA-feeA&&usedB<=amountB-feeB&&lp>0,"LP_AMOUNTS");
         IERC20(tokenA).forceApprove(router,0); IERC20(tokenB).forceApprove(router,0);
+        if(amountA-feeA>usedA) IERC20(tokenA).safeTransfer(msg.sender,amountA-feeA-usedA);
+        if(amountB-feeB>usedB) IERC20(tokenB).safeTransfer(msg.sender,amountB-feeB-usedB);
+        liquidity=lp;
         emit LPCompounded(msg.sender,router,tokenA,tokenB,amountA,amountB,liquidity,feeA,feeB);
     }
 
