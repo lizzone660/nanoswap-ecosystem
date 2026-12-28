@@ -121,6 +121,8 @@ contract NanoMigrationController is Ownable, ReentrancyGuard {
     bool public reservesInitialized;
     uint256 public reserveWei;
     uint256 public pendingCurveFees;
+    address public mmVault;
+    uint256 public totalCurveFeesToMMVault;
     uint256 public marketReserve;
     bool public graduated;
     address public rewardsHub;
@@ -137,6 +139,7 @@ contract NanoMigrationController is Ownable, ReentrancyGuard {
     event Bought(address indexed buyer, uint256 bnbIn, uint256 nanoOut, uint256 fee);
     event Sold(address indexed seller, uint256 nanoIn, uint256 bnbOut, uint256 fee);
     event CurveFeePaid(uint256 bnbAmount, uint256 usdValue);
+    event CurveFeeSplit(uint256 totalFee, uint256 mmVaultAmount, uint256 developerAccrued);
     event Graduated(uint256 bnbPerVenue, uint256 nanoPerVenue, uint256 nanoPriceUsdE18);
     event TwapObserved(uint256 spotPrice, uint256 twapPrice, uint256 elapsed, uint256 samples);
     event Stabilized(uint256 nanoSold, uint256 bnbReceived, uint256 twapPrice, uint256 marketReserve);
@@ -165,6 +168,8 @@ contract NanoMigrationController is Ownable, ReentrancyGuard {
         marketReserve = STABILIZATION_RESERVE;
         if (rewardsHub != address(0)) _fundRewardsHub();
     }
+
+    function setMMVault(address vault) external onlyOwner { require(vault != address(0), "MM_VAULT"); mmVault = vault; }
 
     function setRewardsHub(address hub) external onlyOwner {
         require(hub != address(0) && hub.code.length > 0, "REWARDS_HUB");
@@ -212,7 +217,7 @@ contract NanoMigrationController is Ownable, ReentrancyGuard {
         virtualBnbReserve += netBnb;
         virtualNanoReserve -= nanoOut;
         reserveWei += netBnb;
-        pendingCurveFees += fee;
+        _routeCurveFee(fee);
         INanoMarketReserveVault(marketReserveVault).releaseLiquidity(msg.sender, nanoOut);
         _payCurveFeesIfReady();
         emit Bought(msg.sender, msg.value, nanoOut, fee);
@@ -234,7 +239,7 @@ contract NanoMigrationController is Ownable, ReentrancyGuard {
         virtualNanoReserve += received;
         virtualBnbReserve -= grossBnb;
         reserveWei -= grossBnb;
-        pendingCurveFees += fee;
+        _routeCurveFee(fee);
         _payCurveFeesIfReady();
         (bool ok,) = payable(msg.sender).call{value: bnbOut}("");
         require(ok, "SELL_PAYOUT");
@@ -331,6 +336,21 @@ contract NanoMigrationController is Ownable, ReentrancyGuard {
         twapSamples = 0;
         if (marketReserve == 0) INanoMigrationToken(nano).setBurnPhaseActive(true);
         emit Stabilized(nanoSold, bnbReceived, twap, marketReserve);
+    }
+
+    function _routeCurveFee(uint256 fee) private {
+        if (fee == 0) return;
+        require(mmVault != address(0), "MM_VAULT_UNSET");
+        uint256 mmAmount = Math.mulDiv(fee, 30, 100);
+        uint256 developerAmount = fee - mmAmount;
+        if (mmAmount > 0) {
+            (bool ok,) = payable(mmVault).call{value: mmAmount}("");
+            require(ok, "MM_FEE_TRANSFER");
+            totalCurveFeesToMMVault += mmAmount;
+        }
+        pendingCurveFees += developerAmount;
+        emit CurveFeeSplit(fee, mmAmount, developerAmount);
+        _payCurveFeesIfReady();
     }
 
     function _payCurveFeesIfReady() private {

@@ -80,8 +80,9 @@ contract NanoBondingCurve is Ownable,ReentrancyGuard {
   for(uint256 i;i<3;i++)require(adapters[i]!=address(0),"ADAPTER_MISSING");
   graduated=true;uint256 liquidity=reserveWei-fee;reserveWei=0;
   (bool ok,)=payable(treasury).call{value:fee}("");require(ok,"MIGRATION_FEE");
-  uint256 tokenBal=IERC20(token).balanceOf(address(this));uint256 b0=liquidity*60/100;uint256 b1=liquidity*25/100;uint256 b2=liquidity-b0-b1;
-  uint256 t0=tokenBal*60/100;uint256 t1=tokenBal*25/100;uint256 t2=tokenBal-t0-t1;
+  uint256 tokenBal=IERC20(token).balanceOf(address(this));uint256 ethShare=liquidity/3;uint256 b0=ethShare+(liquidity%3);uint256 b1=ethShare;uint256 b2=ethShare;
+  uint256 tokenShare=tokenBal/3;uint256 tokenRemainder=tokenBal-tokenShare*3;if(tokenRemainder>0)IERC20(token).safeTransfer(0x000000000000000000000000000000000000dEaD,tokenRemainder);
+  uint256 t0=tokenShare;uint256 t1=tokenShare;uint256 t2=tokenShare;
   IERC20(token).forceApprove(adapters[0],t0);IERC20(token).forceApprove(adapters[1],t1);IERC20(token).forceApprove(adapters[2],t2);
   ICurveMigrationAdapter(adapters[0]).addLiquidityNative{value:b0}(token,t0,0x000000000000000000000000000000000000dEaD);
   ICurveMigrationAdapter(adapters[1]).addLiquidityNative{value:b1}(token,t1,0x000000000000000000000000000000000000dEaD);

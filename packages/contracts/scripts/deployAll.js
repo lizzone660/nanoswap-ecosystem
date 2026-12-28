@@ -65,6 +65,7 @@ async function main(){
  await (await rebateHub.setRewardReserveSource(migration.target)).wait();
  await (await migration.setRewardsHub(rebateHub.target)).wait();
  await (await treasury.setMMVault(mmVault.target)).wait();
+ await (await migration.setMMVault(mmVault.target)).wait();
  await (await nano.setTaxExemptBatch([rebateHub.target,mmVault.target],true)).wait();
  await (await factory.setPairFeeExempt(pairs.nanoWbnb,mmVault.target,true)).wait();
  await (await factory.setPairFeeExempt(pairs.nanoUsdt,mmVault.target,true)).wait();

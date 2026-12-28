@@ -128,6 +128,7 @@ describe("NanoTokenLifecycle — Milestone 2.5", function () {
     const router = await deploy("NanoDexRouter", await factory.getAddress(), await wbnb.getAddress());
     const adapters = [owner.address, buyer.address, seller.address];
     const controller = await deploy("NanoMigrationController", await token.getAddress(), owner.address, await router.getAddress(), await wbnb.getAddress(), await feed.getAddress(), adapters);
+    await controller.setMMVault(treasury.address);
     await token.setMigrationController(await controller.getAddress());
     const before = await ethers.provider.getBalance(owner.address);
     await controller.connect(buyer).buy(0, { value: E("0.02") });

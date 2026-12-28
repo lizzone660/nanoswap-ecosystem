@@ -14,6 +14,25 @@ describe("NanoSwap V2 Step 1 — permanent anti-dump and execution protections",
     [owner, treasury, controller, alice, bob, carol] = await ethers.getSigners();
   });
 
+  it("routes 30% of the 1% curve fee immediately to NanoMMVault and accumulates only 70% for the developer", async function () {
+    const feed = await deploy("NanoMigrationMockPriceFeed", 8, 100000n * 100000000n);
+    const token = await deploy("NanoToken", treasury.address, E("1"));
+    const wbnb = await deploy("MockWBNB");
+    const sink = await deploy("MockFeeSink");
+    const factory = await deploy("NanoDexFactory", await sink.getAddress());
+    const router = await deploy("NanoDexRouter", await factory.getAddress(), await wbnb.getAddress());
+    const vault = await deploy("NanoMMVault", await sink.getAddress(), await token.getAddress(), await wbnb.getAddress(), await router.getAddress(), await router.getAddress(), await router.getAddress());
+    const controller = await deploy("NanoMigrationController", await token.getAddress(), owner.address, await router.getAddress(), await wbnb.getAddress(), await feed.getAddress(), [owner.address, alice.address, bob.address]);
+    await controller.setMMVault(await vault.getAddress());
+    await token.setMigrationController(await controller.getAddress());
+    const amount = E("0.02"), fee = amount / 100n, expectedVault = fee * 30n / 100n;
+    const beforeVault = await ethers.provider.getBalance(await vault.getAddress());
+    await controller.connect(alice).buy(0, { value: amount });
+    expect(await ethers.provider.getBalance(await vault.getAddress()) - beforeVault).eq(expectedVault);
+    expect(await controller.totalCurveFeesToMMVault()).eq(expectedVault);
+    expect(await controller.pendingCurveFees()).eq(0n);
+  });
+
   it("keeps NanoToken 2% MaxTx and 2% MaxWallet permanently active after launch", async function () {
     const token = await deploy("NanoToken", treasury.address, E("1"));
     await token.setMigrationController(controller.address);
