@@ -267,18 +267,19 @@ it("caps swapback at 0.25% of pool reserve and rejects invalid pairs, over-impac
     });
   });
 
-  describe("E. Promo launchpad #1â#6000 boundary and creator suite", function () {
-    it("enforces free promo economics through index 5999 and paid economics from index 6000", async function () {
+  describe("E. Promo launchpad #1â#201 boundary and creator suite", function () {
+    it("enforces free promo economics through index 200 and paid economics from index 201", async function () {
       const feed = await deploy("MockPriceFeed", 8, 200000000000n);
       const sink = await deploy("MockFeeSink");
       const launch = await deploy("NanoLaunchpad", await sink.getAddress(), await feed.getAddress(), [owner.address, alice.address, bob.address]);
-      expect(await launch.PROMO_COUNT()).eq(5999n);
+      expect(await launch.PROMO_COUNT()).eq(200n);
       expect(await launch.FREE_PER_WALLET()).eq(2n);
       expect(await launch.curveFeeBpsForIndex(1)).eq(0n);
-      expect(await launch.curveFeeBpsForIndex(5999)).eq(0n);
-      expect(await launch.curveFeeBpsForIndex(6000)).eq(25n);
-      expect(await launch.migrationFeeUsdE8ForIndex(5999)).eq(150000000n);
-      expect(await launch.migrationFeeUsdE8ForIndex(6000)).eq(200000000n);
+      expect(await launch.curveFeeBpsForIndex(200)).eq(0n);
+      expect(await launch.curveFeeBpsForIndex(201)).eq(25n);
+      expect(await launch.curveFeeBpsForIndex(5999)).eq(25n);
+      expect(await launch.migrationFeeUsdE8ForIndex(200)).eq(150000000n);
+      expect(await launch.migrationFeeUsdE8ForIndex(201)).eq(200000000n);
       const minBuy = await launch.minimumDevBuyWei();
       const promoMinBuy = await launch.minimumPromoDevBuyWei();
       expect(minBuy).eq(E("0.005"));

@@ -8,8 +8,8 @@ Status as of Milestone 2 implementation. The code has been compiled locally and 
 - NanoDexFactory stablecoin-pair classification: 0 bps for pairs where both assets are owner-whitelisted stablecoins; 10 bps (0.10%) for other pairs.
 - NanoDexPair formal ERC-3156 lender interface, 2 bps (0.02%) fee, callback magic-value validation, repayment pull and reentrancy guard. NanoAggregatorRouter adds a 5 bps (0.05%) integrator fee.
 - NANO 1% tax on configured PancakeSwap/Biswap pair transfers; owner-managed `excludeFromTax` exemptions. Internal NanoSwap pair, treasury, owner, adapter contracts and optional CEX wallets are exempted by deployment script.
-- Permanent $0 token-creation fee. First 250 launches have 0 bps curve fee and $1.50 USD-denominated migration fee; later launches have 25 bps (0.25%) curve fee and $2.00 migration fee. First 250 promo launches are limited to two per creator wallet.
-- Mandatory initial developer purchase of at least $1 equivalent in BNB using the configured BNB/USD feed.
+- No token-creation fee. The first 200 launches have 0 bps curve fee and a $1.50 USD-denominated migration fee; launch #201 onward has 25 bps (0.25%) curve fee and a $2.00 migration fee. The first 200 promotional launches are limited to two per creator wallet.
+- Oracle-priced initial developer purchase: at least $25 equivalent in BNB for promotional launches #1–#200; at least $10 for standard launches from #201 onward.
 - Launchpad emergency pause blocks new token creation; it does not pause existing curve sell/withdrawal operations.
 - NanoCurveToken enforces curve buy/sell taxes up to 5%, with 80% of tax to creator and 20% to treasury, and an optional max-wallet limit expressed in basis points of total supply. Contract recipients are exempt from the EOA max-wallet cap; creator can configure additional exemptions.
 - NanoBondingCurve uses virtual-reserve constant-product quotes, fee-aware reserve accounting, `minTokensOut` / `minBnbOut` guards, Chainlink round/freshness validation, and atomic graduation.
