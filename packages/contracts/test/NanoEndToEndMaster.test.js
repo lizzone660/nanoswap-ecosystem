@@ -481,7 +481,7 @@ it("gives zero cashback eligibility to zero-fee stablecoin routes and enforces H
       await wbnb.deposit({ value: E("10") });
       await wbnb.transfer(await other.getAddress(), E("10"));
       await expect(vault.connect(alice).rebalanceSwap(await router.getAddress(), await nano.getAddress(), await wbnb.getAddress(), E("1"), 1, await deadline())).revertedWith("KEEPER");
-      await expect(vault.rebalanceSwap(await other.getAddress(), await nano.getAddress(), await wbnb.getAddress(), E("1"), 1, await deadline())).revertedWith("ARGS");
+      await expect(vault.rebalanceSwap(await other.getAddress(), await nano.getAddress(), await wbnb.getAddress(), E("1"), 1, await deadline())).revertedWith("ROUTER_NOT_ALLOWED");
       await vault.setKeeper(alice.address, true);
       await vault.setRouter(await other.getAddress(), true);
       await vault.connect(alice).rebalanceSwap(await other.getAddress(), await nano.getAddress(), await wbnb.getAddress(), E("1"), 1, await deadline());
