@@ -159,7 +159,7 @@ describe("NanoSwap V2 — all 15 revenue modules", function () {
       const start=BigInt(await time.latest())+2n, end=start+100n;
       await social.connect(alice).createPaymentStream(bob.address,await payroll.getAddress(),E("1000"),start,end);
       expect(await payroll.balanceOf(treasury.address)).eq(E("2.5"));
-      await time.increaseTo(start+50n);
+      await time.increaseTo(start+49n);
       await social.connect(bob).withdrawStream(1);
       expect(await payroll.balanceOf(bob.address)).closeTo(E("498.75"),E("0.01"));
     });
