@@ -15,6 +15,8 @@ describe("NanoLaunchpad promotional anti-snipe protections", function () {
     const feed = await deploy("MockPriceFeed", 8, 200_000_000_000n);
     const sink = await deploy("MockFeeSink");
     launch = await deploy("NanoLaunchpad", await sink.getAddress(), await feed.getAddress(), [owner.address, buyer.address, treasury.address]);
+  const curveTokenDeployer0 = await deploy("NanoCurveTokenDeployer");
+  await launch.setTokenDeployer(await curveTokenDeployer0.getAddress());
     promoMin = await launch.minimumPromoDevBuyWei();
     const tx = await launch.connect(creator).createToken("Promo Guard", "PG", E("1000000000"), 0, 0, 200, { value: promoMin });
     const receipt = await tx.wait();
@@ -28,6 +30,8 @@ describe("NanoLaunchpad promotional anti-snipe protections", function () {
     expect(await launch.minimumDevBuyWei()).eq(E("0.005"));
     expect(promoMin).eq(E("0.0125"));
     const nextLaunch = await deploy("NanoLaunchpad", await launch.treasury(), await launch.priceFeed(), [owner.address, buyer.address, treasury.address]);
+  const curveTokenDeployer1 = await deploy("NanoCurveTokenDeployer");
+  await nextLaunch.setTokenDeployer(await curveTokenDeployer1.getAddress());
     await expect(nextLaunch.connect(buyer).createToken("Underfunded", "LOW", E("1000000000"), 0, 0, 200, { value: promoMin - 1n })).revertedWith("PROMO_DEV_BUY");
   });
 
