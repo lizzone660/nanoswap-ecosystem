@@ -93,8 +93,11 @@ describe("NanoHeavyStressSmoke — balanced 100B supply and tri-DEX economics", 
     expect(await vault.rewardsRemaining()).eq(E("500000000"));
 
     const target = await controller.targetBnbWei();
-    expect(target).eq(E("0.51"));
+    expect(target).eq(E("0.66"));
+    await controller.setProjectManagementWallet(bob.address);
+    const projectBefore = await ethers.provider.getBalance(bob.address);
     await controller.connect(alice).buy(0, { value: target * 10000n / 9900n });
+    expect(await ethers.provider.getBalance(bob.address) - projectBefore).eq(E("0.15"));
     expect(await controller.graduated()).eq(true);
     expect(await nano.postMigrationEnabled()).eq(true);
     expect(await controller.marketReserve()).eq(E("1000000000"));
@@ -239,7 +242,7 @@ describe("NanoHeavyStressSmoke — balanced 100B supply and tri-DEX economics", 
     expect(await hub.rewardReserveRemaining()).eq(E("499999800"));
   });
 
-  it("distributes treasury balances exactly 45/22.5/11.25/11.25/10 and verifies adapter spend", async function () {
+  it("distributes treasury balances exactly 50/12.5/12.5/12.5/12.5 and verifies adapter spend", async function () {
     const nano = await deploy("MockERC20", "NANO", "NANO", 18);
     const usdt = await deploy("MockERC20", "USDT", "USDT", 18);
     const wbnb = await deploy("MockWBNB");
@@ -255,19 +258,19 @@ describe("NanoHeavyStressSmoke — balanced 100B supply and tri-DEX economics", 
     }
     await splitter.configureAdapters(...await Promise.all(adapters.map(a => a.getAddress())));
     await splitter.setMMVault(await vault.getAddress());
-    expect(await splitter.ADMIN_BPS()).eq(4500n);
-    expect(await splitter.NANOSWAP_LP_BPS()).eq(2250n);
-    expect(await splitter.PANCAKESWAP_LP_BPS()).eq(1125n);
-    expect(await splitter.BISWAP_LP_BPS()).eq(1125n);
-    expect(await splitter.MMVAULT_BPS()).eq(1000n);
+    expect(await splitter.ADMIN_BPS()).eq(5000n);
+    expect(await splitter.NANOSWAP_LP_BPS()).eq(1250n);
+    expect(await splitter.PANCAKESWAP_LP_BPS()).eq(1250n);
+    expect(await splitter.BISWAP_LP_BPS()).eq(1250n);
+    expect(await splitter.MMVAULT_BPS()).eq(1250n);
     expect(await splitter.ADMIN_BPS()+await splitter.NANOSWAP_LP_BPS()+await splitter.PANCAKESWAP_LP_BPS()+await splitter.BISWAP_LP_BPS()+await splitter.MMVAULT_BPS()).eq(10000n);
     await usdt.transfer(await splitter.getAddress(), E("100000"));
     await splitter.distributeTreasury();
-    expect(await usdt.balanceOf(alice.address)).eq(E("45000"));
-    expect(await usdt.balanceOf(await adapters[0].getAddress())).eq(E("22500"));
-    expect(await usdt.balanceOf(await adapters[1].getAddress())).eq(E("11250"));
-    expect(await usdt.balanceOf(await adapters[2].getAddress())).eq(E("11250"));
-    expect(await usdt.balanceOf(await vault.getAddress())).eq(E("10000"));
+    expect(await usdt.balanceOf(alice.address)).eq(E("50000"));
+    expect(await usdt.balanceOf(await adapters[0].getAddress())).eq(E("12500"));
+    expect(await usdt.balanceOf(await adapters[1].getAddress())).eq(E("12500"));
+    expect(await usdt.balanceOf(await adapters[2].getAddress())).eq(E("12500"));
+    expect(await usdt.balanceOf(await vault.getAddress())).eq(E("12500"));
     expect(await usdt.balanceOf(await splitter.getAddress())).eq(0n);
     expect(await nano.balanceOf(DEAD)).eq(E("4500"));
   });
