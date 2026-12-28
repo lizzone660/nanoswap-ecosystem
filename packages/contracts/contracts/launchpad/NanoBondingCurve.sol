@@ -22,8 +22,8 @@ contract NanoCurveToken is ERC20 {
  event TradingTaxCollected(address indexed pair,address indexed trader,uint256 protocolTax,uint256 creatorTax,address treasuryRecipient,address creatorRecipient);
  constructor(string memory n,string memory s,uint256 supply,address c,address curve_,address sink,uint16 bt,uint16 st,uint16 maxBps,address[3] memory venueExempt) ERC20(n,s) {
   require(c!=address(0)&&curve_!=address(0)&&sink!=address(0)&&bt<=500&&st<=500&&maxBps<=10_000,"ARGS");
-  creator=c;curve=curve_;treasury=sink;buyTaxBps=bt;sellTaxBps=st;protocolTaxBps=80;maxWalletBps=maxBps;
-  maxWallet=Math.mulDiv(supply,maxBps,10_000);maxTx=Math.mulDiv(supply,200,10_000);
+  creator=c;curve=curve_;treasury=sink;buyTaxBps=bt;sellTaxBps=st;protocolTaxBps=80;maxWalletBps=200;
+  maxWallet=Math.mulDiv(supply,200,10_000);maxTx=Math.mulDiv(supply,200,10_000);
   taxExempt[c]=true;taxExempt[sink]=true;walletExempt[c]=true;walletExempt[curve_]=true;walletExempt[sink]=true;
   for(uint256 i;i<3;i++){if(venueExempt[i]!=address(0)){taxExempt[venueExempt[i]]=true;walletExempt[venueExempt[i]]=true;}}
   _mint(curve_,supply);
