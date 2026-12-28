@@ -5,14 +5,15 @@ import "@openzeppelin/contracts/utils/Pausable.sol";
 import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import "@openzeppelin/contracts/utils/math/Math.sol";
 import "./NanoBondingCurve.sol";
+interface INanoCurveTokenDeployer { function deploy(string calldata name_,string calldata symbol_,uint256 supply,address creator,address curve,address treasury,uint16 buyTaxBps,uint16 sellTaxBps,uint16 maxWalletBps,address[3] calldata venueExempt) external returns(address); }
 /// @custom:website https://nanoswapp.netlify.app
 contract NanoLaunchpad is Ownable,Pausable,ReentrancyGuard {
  uint256 public constant PROMO_COUNT=200;uint256 public constant PROMO_MIN_INITIAL_BUY_USD_E8=2_500_000_000;
  string public constant PLATFORM_URL = "https://nanoswapp.netlify.app";uint256 public constant FREE_PER_WALLET=2;uint256 public constant MIN_DEV_BUY_USD_E8=1_000_000_000;
- uint256 public totalCreated;address public treasury;address public immutable priceFeed;address[3] public adapters;mapping(address=>uint256) public freeCreated;address[] public curves;
+ uint256 public totalCreated;address public treasury;address public immutable priceFeed;address public immutable tokenDeployer;address[3] public adapters;mapping(address=>uint256) public freeCreated;address[] public curves;
  event CurveCreated(address indexed creator,address indexed token,address curve,uint256 index,bool promo);event DexSelection(address indexed curve,uint8 selectedDexMask);
  event TokenLaunched(address indexed creator,address indexed token,address indexed curve,uint256 index,bool promo,string platformUrl);
- constructor(address sink,address feed,address[3] memory venues) Ownable(msg.sender){require(sink!=address(0)&&feed!=address(0),"ARGS");treasury=sink;priceFeed=feed;adapters=venues;}
+ constructor(address sink,address feed,address[3] memory venues,address tokenDeployer_) Ownable(msg.sender){require(sink!=address(0)&&feed!=address(0)&&tokenDeployer_!=address(0),"ARGS");treasury=sink;priceFeed=feed;adapters=venues;tokenDeployer=tokenDeployer_;}
  function pause() external onlyOwner{_pause();}function unpause() external onlyOwner{_unpause();}
  function minimumDevBuyWei() public view returns(uint256){return _minimumBuyWei(MIN_DEV_BUY_USD_E8);}
  function minimumPromoDevBuyWei() public view returns(uint256){return _minimumBuyWei(PROMO_MIN_INITIAL_BUY_USD_E8);}
@@ -26,7 +27,7 @@ contract NanoLaunchpad is Ownable,Pausable,ReentrancyGuard {
   uint256 index=totalCreated+1;bool promo=index<=PROMO_COUNT;if(promo){require(freeCreated[creator]<FREE_PER_WALLET,"FREE_LIMIT");freeCreated[creator]++;}
   if(promo)require(msg.value>=minimumPromoDevBuyWei(),"PROMO_DEV_BUY");else require(msg.value>=minimumDevBuyWei(),"DEV_BUY");address[3] memory venues=adapters;
   NanoBondingCurve c=new NanoBondingCurve(treasury,priceFeed,curveFeeBpsForIndex(index),migrationFeeUsdE8ForIndex(index),venues);c.setSelectedDexMask(selectedDexMask);
-  NanoCurveToken t=new NanoCurveToken(name_,symbol_,supply,creator,address(c),treasury,buyTax,sellTax,maxWalletBps,venues);c.bindToken(address(t),promo,creator);
+  NanoCurveToken t=NanoCurveToken(INanoCurveTokenDeployer(tokenDeployer).deploy(name_,symbol_,supply,creator,address(c),treasury,buyTax,sellTax,maxWalletBps,venues));c.bindToken(address(t),promo,creator);
   token=address(t);curve=address(c);curves.push(curve);totalCreated=index;c.buyFor{value:msg.value}(creator,0);emit CurveCreated(creator,token,curve,index,promo);emit DexSelection(curve,selectedDexMask);string memory platformUrl = "https://nanoswapp.netlify.app";emit TokenLaunched(creator,token,curve,index,promo,platformUrl);
  }
  function setAdapters(address[3] calldata venues) external onlyOwner{adapters=venues;}function setTreasury(address sink) external onlyOwner{require(sink!=address(0),"SINK");treasury=sink;}function curveCount() external view returns(uint256){return curves.length;}
