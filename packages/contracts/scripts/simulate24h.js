@@ -403,7 +403,7 @@ async function main() {
   const botMetrics = [];
   let botIndex = 0;
   const pancakeBotRouter = await at("NanoDexRouter", d.routers.pancakeswap);
-  await (await wbnb.transfer(await users[4].getAddress(), E("0.2"))).wait();
+  await (await wbnb.transfer(await users[4].getAddress(), E("0.4"))).wait();
   for (const item of botTokens) {
     const index = botIndex++;
     const allocation = E("0.003") + BigInt(index) * E("0.001");
@@ -419,7 +419,7 @@ async function main() {
       await (await mmVault.executeTokenHeartbeatOrArbitrage(item.token, d.routers.nano, d.routers.pancakeswap, 0, 0)).wait();
     } else {
       // Move the PancakeSwap-side price upward with an independent funded buy, creating a real arb spread.
-      const priceImpactBuy = E("0.1");
+      const priceImpactBuy = E("0.4");
       await (await wbnb.connect(users[4]).approve(d.routers.pancakeswap, priceImpactBuy)).wait();
       await (await pancakeBotRouter.connect(users[4]).swapExactTokensForTokens(
         priceImpactBuy, 1, [d.external.wbnb, item.token], d.treasury, await deadline()
