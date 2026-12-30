@@ -349,26 +349,43 @@ async function main() {
   ];
   const botMetrics = [];
   let botIndex = 0;
+  const pancakeBotRouter = await at("NanoDexRouter", d.routers.pancakeswap);
+  await (await wbnb.transfer(await users[4].getAddress(), E("0.2"))).wait();
   for (const item of botTokens) {
-    const allocation = E("0.003") + BigInt(botIndex++) * E("0.001");
+    const index = botIndex++;
+    const allocation = E("0.003") + BigInt(index) * E("0.001");
     await (await mmVault.allocateTokenReserve(item.token, allocation)).wait();
     const beforeReserve = await mmVault.tokenWbnbReserves(item.token);
-    await (await mmVault.executeTokenHeartbeatOrArbitrage(item.token, d.routers.nano, d.routers.pancakeswap, allocation, 0)).wait();
-    const heldAsset = await mmVault.tokenAssetReserves(item.token);
-    if (heldAsset === 0n || (await mmVault.tokenWbnbReserves(item.token)) !== beforeReserve - allocation) {
-      throw new Error("NanoMMVault buy heartbeat isolation failed for " + item.label);
+    let mode = "heartbeat";
+    if (index === 0) {
+      await (await mmVault.executeTokenHeartbeatOrArbitrage(item.token, d.routers.nano, d.routers.pancakeswap, allocation, 0)).wait();
+      const heldAsset = await mmVault.tokenAssetReserves(item.token);
+      if (heldAsset === 0n || (await mmVault.tokenWbnbReserves(item.token)) !== beforeReserve - allocation) {
+        throw new Error("NanoMMVault buy heartbeat isolation failed for " + item.label);
+      }
+      await (await mmVault.executeTokenHeartbeatOrArbitrage(item.token, d.routers.nano, d.routers.pancakeswap, 0, 0)).wait();
+    } else {
+      // Move the PancakeSwap-side price upward with an independent funded buy, creating a real arb spread.
+      const priceImpactBuy = E("0.1");
+      await (await wbnb.connect(users[4]).approve(d.routers.pancakeswap, priceImpactBuy)).wait();
+      await (await pancakeBotRouter.connect(users[4]).swapExactTokensForTokens(
+        priceImpactBuy, 1, [d.external.wbnb, item.token], d.treasury, await deadline()
+      )).wait();
+      const minProfit = E("0.00001");
+      await (await mmVault.executeTokenHeartbeatOrArbitrage(item.token, d.routers.nano, d.routers.pancakeswap, allocation, minProfit)).wait();
+      mode = "arbitrage";
     }
-    await (await mmVault.executeTokenHeartbeatOrArbitrage(item.token, d.routers.nano, d.routers.pancakeswap, 0, 0)).wait();
     const finalAsset = await mmVault.tokenAssetReserves(item.token);
     const finalReserve = await mmVault.tokenWbnbReserves(item.token);
-    if (finalAsset !== 0n || finalReserve === 0n) throw new Error("NanoMMVault sell heartbeat/reserve retention failed for " + item.label);
-    botMetrics.push({ label: item.label, token: item.token, allocated: allocation, wbnbReserve: finalReserve, assetReserve: finalAsset, pnl: finalReserve - allocation });
+    if (finalAsset !== 0n || finalReserve === 0n) throw new Error("NanoMMVault reserve retention failed for " + item.label);
+    if (mode === "arbitrage" && finalReserve <= allocation + E("0.00001")) throw new Error("NanoMMVault failed to retain verified arbitrage profit for " + item.label);
+    botMetrics.push({ label: item.label, mode, token: item.token, allocated: allocation, wbnbReserve: finalReserve, assetReserve: finalAsset, pnl: finalReserve - allocation });
   }
   const isolatedReserveSum = botMetrics.reduce((sum, item) => sum + item.wbnbReserve, 0n);
   if (isolatedReserveSum !== await mmVault.totalAllocatedWbnb()) throw new Error("NanoMMVault totalAllocatedWbnb does not equal the sum of per-token WBNB reserves");
   for (const item of botTokens) if (await mmVault.tokenAssetReserves(item.token) !== 0n) throw new Error("Cross-token asset reserve contamination");
   console.log("NanoMMVault isolated token heartbeats:", botMetrics.length, "tokens");
-  for (const m of botMetrics) console.log("MMVAULT_TOKEN", m.label, m.token, "WBNB reserve", ethers.formatEther(m.wbnbReserve), "asset reserve", ethers.formatEther(m.assetReserve), "realized P/L WBNB", ethers.formatEther(m.pnl));
+  for (const m of botMetrics) console.log("MMVAULT_TOKEN", m.label, m.mode, m.token, "WBNB reserve", ethers.formatEther(m.wbnbReserve), "asset reserve", ethers.formatEther(m.assetReserve), "realized P/L WBNB", ethers.formatEther(m.pnl));
 
   const v2UsdtFees = (await usdt.balanceOf(d.treasury)) - usdtTreasuryBefore;
   const elapsed = (await ethers.provider.getBlock("latest")).timestamp - startTimestamp;
