@@ -403,7 +403,6 @@ async function main() {
   const botMetrics = [];
   let botIndex = 0;
   const pancakeBotRouter = await at("NanoDexRouter", d.routers.pancakeswap);
-  await (await wbnb.transfer(await users[4].getAddress(), E("0.4"))).wait();
   for (const item of botTokens) {
     const index = botIndex++;
     const allocation = E("0.003") + BigInt(index) * E("0.001");
@@ -420,8 +419,8 @@ async function main() {
     } else {
       // Move the PancakeSwap-side price upward with an independent funded buy, creating a real arb spread.
       const priceImpactBuy = E("0.4");
-      await (await wbnb.connect(users[4]).approve(d.routers.pancakeswap, priceImpactBuy)).wait();
-      await (await pancakeBotRouter.connect(users[4]).swapExactTokensForTokens(
+      await (await wbnb.connect(admin).approve(d.routers.pancakeswap, priceImpactBuy)).wait();
+      await (await pancakeBotRouter.connect(admin).swapExactTokensForTokens(
         priceImpactBuy, 1, [d.external.wbnb, item.token], d.treasury, await deadline()
       )).wait();
       const minProfit = E("0.00001");
