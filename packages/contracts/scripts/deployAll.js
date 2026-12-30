@@ -6,7 +6,8 @@ const deploymentInventory=[];
 async function deploy(name,...args){const F=await ethers.getContractFactory(name);const c=await F.deploy(...args);await c.waitForDeployment();const address=await c.getAddress();deploymentInventory.push({name,address});console.log("deployed",name,address);return c;}
 async function main(){
  const [deployer]=await ethers.getSigners(),env=process.env;
- const local=["hardhat","localhost"].includes(hre.network.name);
+ const currentChainId=(await ethers.provider.getNetwork()).chainId;
+ const local=["hardhat","localhost"].includes(hre.network.name)&&currentChainId!==56n;
  let wbnb,usdt,usdc,pancake,biswap,feed;
  const admin=env.NANO_ADMIN_PROFIT_WALLET?ethers.getAddress(env.NANO_ADMIN_PROFIT_WALLET):deployer.address;
  if(local){
@@ -17,11 +18,11 @@ async function main(){
   async function localVenue(){const feeSink=await deploy("MockFeeSink");const f=await deploy("NanoDexFactory",feeSink.target);const r=await deploy("NanoDexRouter",f.target,wbnb);return r.target;}
   pancake=await localVenue();biswap=await localVenue();
  }else{
-  const required=["NANO_WBNB_ADDRESS","NANO_USDT_ADDRESS","NANO_PANCAKE_ROUTER","NANO_BISWAP_ROUTER","NANO_BNB_USD_FEED"];
+  const required=["NANO_WBNB_ADDRESS","NANO_USDT_ADDRESS","NANO_USDC_ADDRESS","NANO_PANCAKE_ROUTER","NANO_BISWAP_ROUTER","NANO_BNB_USD_FEED"];
   for(const k of required)if(!env[k])throw new Error("Missing environment variable "+k);
   wbnb=ethers.getAddress(env.NANO_WBNB_ADDRESS);usdt=ethers.getAddress(env.NANO_USDT_ADDRESS);
   pancake=ethers.getAddress(env.NANO_PANCAKE_ROUTER);biswap=ethers.getAddress(env.NANO_BISWAP_ROUTER);feed=ethers.getAddress(env.NANO_BNB_USD_FEED);
-  usdc=env.NANO_USDC_ADDRESS?ethers.getAddress(env.NANO_USDC_ADDRESS):null;
+  usdc=ethers.getAddress(env.NANO_USDC_ADDRESS);
  }
  const nonce=await deployer.getNonce(),treasuryPred=ethers.getCreateAddress({from:deployer.address,nonce}),nanoPred=ethers.getCreateAddress({from:deployer.address,nonce:nonce+1});
  const treasury=await deploy("NanoTreasurySplitter",admin,nanoPred,usdt);
@@ -44,6 +45,7 @@ async function main(){
  }
  async function ensureExternalPair(routerAddress,quoteToken){const rr=await ethers.getContractAt(["function factory() view returns(address)"],routerAddress);const f=await ethers.getContractAt(["function getPair(address,address) view returns(address)","function createPair(address,address) returns(address)"],await rr.factory());let p=await f.getPair(await nano.getAddress(),quoteToken);if(p===ethers.ZeroAddress){await (await f.createPair(await nano.getAddress(),quoteToken)).wait();p=await f.getPair(await nano.getAddress(),quoteToken);}await (await nano.setExternalDexPair(p,true)).wait();return p;}
  pairs.pancakeswapNanoWbnb=await ensureExternalPair(pancake,wbnb);pairs.pancakeswapNanoUsdt=await ensureExternalPair(pancake,usdt);pairs.biswapNanoWbnb=await ensureExternalPair(biswap,wbnb);pairs.biswapNanoUsdt=await ensureExternalPair(biswap,usdt);
+ for(const [name,address] of Object.entries(pairs))deploymentInventory.push({name:"Pair:"+name,address});
  await (await nano.setNanoSwapPair(pairs.nanoWbnb)).wait();
  await (await nano.setExternalDexPair(pairs.nanoUsdt,true)).wait();
  await (await nano.setTaxExemptBatch([nanoAdapter.target,pancakeAdapter.target,biswapAdapter.target],true)).wait();
@@ -54,6 +56,8 @@ async function main(){
  const migration=await deploy("NanoMigrationController",nano.target,admin,nanoRouter.target,wbnb,feed,[nanoAdapter.target,pancakeAdapter.target,biswapAdapter.target]);
  const liquidityExecutor=await deploy("NanoTokenLiquidityExecutor",nanoRouter.target,wbnb);
  await (await nano.setMigrationController(migration.target)).wait();
+ const marketReserveVault=await migration.marketReserveVault();
+ deploymentInventory.push({name:"NanoMarketReserveVault (constructor-created)",address:marketReserveVault});
  await (await nano.setAutoLiquidityExecutor(liquidityExecutor.target)).wait();
  const botRouter=await deploy("NanoBotRouter",nanoRouter.target,treasury.target);
  const creatorSuite=await deploy("NanoCreatorSuite",launchpad.target,treasury.target);
@@ -65,7 +69,7 @@ async function main(){
  const arena=await deploy("NanoArenaStaking",treasury.target,feed,nano.target);
  const rebateHub=await deploy("NanoRebateAndAsiaHub",nano.target,wbnb,treasury.target,nanoRouter.target,feed);
  const mmVault=await deploy("NanoMMVault",treasury.target,nano.target,wbnb,nanoRouter.target,pancake,biswap);
- const currentChainId=(await ethers.provider.getNetwork()).chainId;const keeperAddress=currentChainId===31337n?deployer.address:(env.NANO_KEEPER_ADDRESS?ethers.getAddress(env.NANO_KEEPER_ADDRESS):deployer.address);
+ const keeperAddress=currentChainId===31337n?deployer.address:(env.NANO_KEEPER_ADDRESS?ethers.getAddress(env.NANO_KEEPER_ADDRESS):deployer.address);
  await (await mmVault.setKeeper(keeperAddress,true)).wait();
  if(env.NANO_KEEPER_SIGNER_ADDRESS)await (await mmVault.setKeeperSigner(ethers.getAddress(env.NANO_KEEPER_SIGNER_ADDRESS))).wait();
  if(!(await mmVault.keepers(keeperAddress)))throw new Error("Configured NanoMMVault keeper was not authorized");console.log("NanoMMVault authorized keeper:",keeperAddress);
@@ -101,7 +105,7 @@ async function main(){
  await (await factory.setPairFeeExempt(pairs.nanoUsdt,mmVault.target,true)).wait();
  await (await nano.setTradingLaunched()).wait();
  const cex=(env.NANO_CEX_HOT_WALLETS||"").split(",").map(x=>x.trim()).filter(Boolean).map(x=>ethers.getAddress(x));if(cex.length)await (await nano.setTaxExemptBatch(cex,true)).wait();
- const out={chainId:(await ethers.provider.getNetwork()).chainId.toString(),deployer:deployer.address,treasury:treasury.target,nano:nano.target,factory:factory.target,nanoRouter:nanoRouter.target,routers:{nano:nanoRouter.target,pancakeswap:pancake,biswap},launchpad:launchpad.target,migrationController:migration.target,marketReserveVault:await migration.marketReserveVault(),tokenLiquidityExecutor:liquidityExecutor.target,aggregator:aggregator.target,v2:{defiVaults:await defiV2.getAddress(),socialFi:await socialFiV2.getAddress(),commerceB2B:await commerceB2BV2.getAddress(),stablecoinDecimals:stableDecimals},ecosystem:{botRouter:botRouter.target,creatorSuite:creatorSuite.target,lens:lens.target,smartOrders:smartOrders.target,arenaStaking:arena.target,rebateAndAsiaHub:rebateHub.target,mmVault:mmVault.target},v3:{singletonPool:v3Pool.target,derivativesAndIntents:v3Derivatives.target,yieldAndSocialEngine:v3Yield.target,yieldAdapter:v3Adapter.target,poolIds:Object.fromEntries(Object.entries(v3Pools).map(([k,v])=>[k,v.toString()]))},adapters:{nano:nanoAdapter.target,pancakeswap:pancakeAdapter.target,biswap:biswapAdapter.target},pairs,external:{wbnb,usdt,usdc,priceFeed:feed,adminProfitWallet:admin,keeperSigner:env.NANO_KEEPER_SIGNER_ADDRESS?ethers.getAddress(env.NANO_KEEPER_SIGNER_ADDRESS):deployer.address,keeperAddress},localMocks:local,deploymentInventory};
+ const out={chainId:(await ethers.provider.getNetwork()).chainId.toString(),deployer:deployer.address,treasury:treasury.target,nano:nano.target,factory:factory.target,nanoRouter:nanoRouter.target,routers:{nano:nanoRouter.target,pancakeswap:pancake,biswap},launchpad:launchpad.target,migrationController:migration.target,marketReserveVault,tokenLiquidityExecutor:liquidityExecutor.target,tokenDeployer:tokenDeployer.target,aggregator:aggregator.target,v2:{defiVaults:await defiV2.getAddress(),socialFi:await socialFiV2.getAddress(),commerceB2B:await commerceB2BV2.getAddress(),stablecoinDecimals:stableDecimals},ecosystem:{botRouter:botRouter.target,creatorSuite:creatorSuite.target,lens:lens.target,smartOrders:smartOrders.target,arenaStaking:arena.target,rebateAndAsiaHub:rebateHub.target,mmVault:mmVault.target},v3:{singletonPool:v3Pool.target,derivativesAndIntents:v3Derivatives.target,yieldAndSocialEngine:v3Yield.target,yieldAdapter:v3Adapter.target,poolIds:Object.fromEntries(Object.entries(v3Pools).map(([k,v])=>[k,v.toString()]))},adapters:{nano:nanoAdapter.target,pancakeswap:pancakeAdapter.target,biswap:biswapAdapter.target},pairs,external:{wbnb,usdt,usdc,priceFeed:feed,adminProfitWallet:admin,keeperSigner:env.NANO_KEEPER_SIGNER_ADDRESS?ethers.getAddress(env.NANO_KEEPER_SIGNER_ADDRESS):deployer.address,keeperAddress},localMocks:local,deploymentInventory};
  // Verify code and critical treasury/launchpad/vault/migration wiring before exporting any manifest.
  for(const item of deploymentInventory){const code=await ethers.provider.getCode(item.address);if(code==="0x")throw new Error("Missing runtime bytecode for "+item.name+" at "+item.address);}
  if((await mmVault.treasury()).toLowerCase()!==(await treasury.getAddress()).toLowerCase())throw new Error("NanoMMVault treasury wiring mismatch");
@@ -113,5 +117,7 @@ async function main(){
  console.log("Verified deployed contract inventory:",deploymentInventory.length);for(const item of deploymentInventory)console.log("VERIFIED_CONTRACT",item.name,item.address);
  const target=path.resolve(__dirname,"../../frontend/src/config/deployedAddresses.json");fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,JSON.stringify(out,null,2)+"\n");const manifestPath=path.resolve(__dirname,"../deployments/unified-deployment-manifest.json");fs.mkdirSync(path.dirname(manifestPath),{recursive:true});fs.writeFileSync(manifestPath,JSON.stringify(out,null,2)+"\n");console.log("Deployed addresses written to",target);console.log("Unified deployment manifest written to",manifestPath);
  if(env.BSCSCAN_API_KEY){const verify=[[treasury.target,[admin,nanoPred,usdt]],[nano.target,[treasuryPred,ethers.parseEther(env.NANO_TOTAL_SUPPLY||"100000000000")]],[factory.target,[treasury.target]],[nanoRouter.target,[factory.target,wbnb]],[launchpad.target,[treasury.target,feed,[nanoAdapter.target,pancakeAdapter.target,biswapAdapter.target]]],[migration.target,[nano.target,admin,nanoRouter.target,wbnb,feed,[nanoAdapter.target,pancakeAdapter.target,biswapAdapter.target]]],[defiV2.target,[treasury.target,usdt,stableDecimals]],[socialFiV2.target,[treasury.target,usdt,stableDecimals]],[commerceB2BV2.target,[treasury.target,usdt,stableDecimals]]];for(const [address,args] of verify){try{await hre.run("verify:verify",{address,constructorArguments:args});}catch(e){console.warn("Verification pending/failed",address,e.message);}}}
+ return out;
 }
-main().catch(e=>{console.error(e);process.exitCode=1;});
+if(require.main===module)main().catch(e=>{console.error(e);process.exitCode=1;});
+module.exports={main};

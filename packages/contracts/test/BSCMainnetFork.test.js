@@ -1,0 +1,179 @@
+const { expect } = require("chai");
+const { ethers } = require("hardhat");
+const hre = require("hardhat");
+const { main: deployAll } = require("../scripts/deployAll");
+const fs = require("fs");
+const path = require("path");
+
+const BSC = {
+  wbnb: "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c",
+  usdt: "0x55d398326f99059fF775485246999027B3197955",
+  usdc: "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d",
+  pancake: "0x10ED43C718714eb63d5aA57B78B54704E256024E",
+  biswap: "0x3a6d8cA21D1CF76F653A67577FA0D27453350dD8",
+  feed: "0x0567F2323251f0Aab15c8dFb1967E4e8A7D42aeE"
+};
+const DEAD = "0x000000000000000000000000000000000000dEaD";
+const E = ethers.parseEther;
+const pairAbi = ["function token0() view returns(address)", "function token1() view returns(address)", "function getReserves() view returns(uint112,uint112,uint32)", "function balanceOf(address) view returns(uint256)"];
+const routerAbi = [
+  "function addLiquidity(address,address,uint256,uint256,uint256,uint256,address,uint256) returns(uint256,uint256,uint256)",
+  "function swapExactTokensForTokensSupportingFeeOnTransferTokens(uint256,uint256,address[],address,uint256)",
+  "function swapExactTokensForTokens(uint256,uint256,address[],address,uint256) returns(uint256[])"
+];
+
+describe("BSCMainnetFork — real BSC dependencies, deployment gas and end-to-end routing", function () {
+  this.timeout(900000);
+  let out, deployer, trader, token, wbnb, controller, vault;
+  const rpcUrl = process.env.BSC_FORK_URL || process.env.BSC_MAINNET_RPC_URL;
+
+  before(async function () {
+    if (!rpcUrl) {
+      console.warn("BSC_FORK_STATUS=BLOCKED reason=missing_BSC_FORK_URL_or_BSC_MAINNET_RPC_URL; no local-mock substitution is permitted");
+      this.skip();
+    }
+    try {
+      const probe = new ethers.JsonRpcProvider(rpcUrl);
+      const network = await probe.getNetwork();
+      if (network.chainId !== 56n) throw new Error(`RPC chainId ${network.chainId}, expected 56`);
+      for (const [label, address] of Object.entries(BSC)) {
+        const code = await probe.getCode(address);
+        if (!code || code === "0x") throw new Error(`${label} has no bytecode on target RPC`);
+      }
+      await probe.destroy();
+      await hre.network.provider.send("hardhat_reset", [{ forking: { jsonRpcUrl: rpcUrl, ...(process.env.BSC_FORK_BLOCK ? { blockNumber: Number(process.env.BSC_FORK_BLOCK) } : {}) } }]);
+      const forkNetwork = await ethers.provider.getNetwork();
+      if (forkNetwork.chainId !== 56n) throw new Error(`Hardhat fork chainId ${forkNetwork.chainId}, expected 56`);
+    } catch (error) {
+      console.warn(`BSC_FORK_STATUS=BLOCKED reason=${String(error.message).replace(/\s+/g, "_")}; fork suite will not substitute mocks`);
+      this.skip();
+    }
+    process.env.NANO_WBNB_ADDRESS = BSC.wbnb;
+    process.env.NANO_USDT_ADDRESS = BSC.usdt;
+    process.env.NANO_USDC_ADDRESS = BSC.usdc;
+    process.env.NANO_PANCAKE_ROUTER = BSC.pancake;
+    process.env.NANO_BISWAP_ROUTER = BSC.biswap;
+    process.env.NANO_BNB_USD_FEED = BSC.feed;
+    [deployer, trader] = await ethers.getSigners();
+  });
+
+  it("deploys the production configuration, verifies all runtime code, and reports exact deployment + wiring gas in BNB", async function () {
+    const before = await ethers.provider.getBalance(deployer.address);
+    out = await deployAll();
+    const after = await ethers.provider.getBalance(deployer.address);
+    const gasCostWei = before - after;
+    expect(out.chainId).eq("56");
+    expect(out.localMocks).eq(false);
+    expect(out.deploymentInventory.length).gt(30);
+    const unique = new Set(out.deploymentInventory.map((x) => x.address.toLowerCase()));
+    expect(unique.size).eq(out.deploymentInventory.length);
+    for (const item of out.deploymentInventory) expect(await ethers.provider.getCode(item.address)).not.eq("0x");
+    const report = {
+      status: "FORK_DEPLOYMENT_MEASURED",
+      chainId: "56",
+      rpc: "configured BSC Mainnet RPC (URL redacted)",
+      runtimeContractCount: out.deploymentInventory.length,
+      runtimeInventory: out.deploymentInventory,
+      gasCostWei: gasCostWei.toString(),
+      gasCostBnb: ethers.formatEther(gasCostWei),
+      scope: "all deployAll contract-creation and wiring transactions; deployer balance delta"
+    };
+    const target = path.resolve(__dirname, "../deployments/bsc-mainnet-fork-gas-report.json");
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, JSON.stringify(report, null, 2) + "\n");
+    console.log("BSC_FORK_GAS_REPORT " + JSON.stringify({ runtimeContractCount: report.runtimeContractCount, gasCostWei: report.gasCostWei, gasCostBnb: report.gasCostBnb }));
+    token = await ethers.getContractAt("NanoToken", out.nano);
+    wbnb = await ethers.getContractAt(["function deposit() payable", "function approve(address,uint256) returns(bool)", "function transfer(address,uint256) returns(bool)"], BSC.wbnb);
+    controller = await ethers.getContractAt("NanoMigrationController", out.migrationController);
+    vault = await ethers.getContractAt("NanoMMVault", out.ecosystem.mmVault);
+    expect(await token.totalSupply()).eq(E("100000000000"));
+    expect(await token.balanceOf(deployer.address)).eq(E("5000000000"));
+    const feed = await ethers.getContractAt(["function decimals() view returns(uint8)", "function latestRoundData() view returns(uint80,int256,uint256,uint256,uint80)"], BSC.feed);
+    const [roundId, answer, , updatedAt, answeredInRound] = await feed.latestRoundData();
+    expect(answer).gt(0n);
+    expect(updatedAt).gt(0n);
+    expect(answeredInRound).gte(roundId);
+    const now = BigInt((await ethers.provider.getBlock("latest")).timestamp);
+    expect(updatedAt).lte(now);
+    expect(now - updatedAt).lte(86400n);
+    expect(await controller.targetBnbWei()).gt(0n);
+  });
+
+  it("graduates canonical NANO at $136k, pays $35k to the developer and funds all three LP venues with $101k of WBNB/NANO liquidity", async function () {
+    const target = await controller.targetBnbWei();
+    let gross = target;
+    while (gross - gross / 100n < target) gross++;
+    while (gross > 0n && (gross - 1n) - (gross - 1n) / 100n >= target) gross--;
+    expect(gross - gross / 100n).eq(target);
+    const feed = await ethers.getContractAt(["function decimals() view returns(uint8)", "function latestRoundData() view returns(uint80,int256,uint256,uint256,uint80)"], BSC.feed);
+    const [, answer] = await feed.latestRoundData();
+    const decimals = BigInt(await feed.decimals());
+    const priceE18 = BigInt(answer) * (10n ** (18n - decimals));
+    const expectedDeveloperBnb = E("35000") * E("1") / priceE18;
+    const fee = gross / 100n;
+    const developerCurveFee = fee - fee * 30n / 100n;
+    const devBefore = await ethers.provider.getBalance(deployer.address);
+    await (await controller.connect(trader).buy(0, { value: gross })).wait();
+    const devAfter = await ethers.provider.getBalance(deployer.address);
+    expect(devAfter - devBefore).eq(expectedDeveloperBnb + developerCurveFee);
+    expect(await controller.graduated()).eq(true);
+    expect(await token.postMigrationEnabled()).eq(true);
+    const venues = [
+      ["NanoSwap", out.pairs.nanoWbnb],
+      ["PancakeSwap", out.pairs.pancakeswapNanoWbnb],
+      ["Biswap", out.pairs.biswapNanoWbnb]
+    ];
+    for (const [name, address] of venues) {
+      const pair = new ethers.Contract(address, pairAbi, ethers.provider);
+      const [r0, r1] = await pair.getReserves();
+      expect(r0).gt(0n, `${name} token reserve`);
+      expect(r1).gt(0n, `${name} WBNB reserve`);
+      expect(await pair.balanceOf(DEAD)).gt(0n, `${name} LP must be burned`);
+      console.log(`BSC_FORK_LP ${name} pair=${address} reserve0=${r0} reserve1=${r1}`);
+    }
+  });
+
+  it("executes fee-on-transfer swaps on both real external routers and verifies isolated per-token vault arbitrage accounting", async function () {
+    const pancake = new ethers.Contract(BSC.pancake, routerAbi, trader);
+    const biswap = new ethers.Contract(BSC.biswap, routerAbi, trader);
+    const tokenAddress = out.nano;
+    const tokenTrader = token.connect(trader);
+    const tradeAmount = E("0.01");
+    await (await wbnb.connect(trader).deposit({ value: tradeAmount })).wait();
+    await (await wbnb.connect(trader).approve(BSC.pancake, tradeAmount)).wait();
+    const beforePancake = await token.balanceOf(trader.address);
+    await (await pancake.swapExactTokensForTokensSupportingFeeOnTransferTokens(tradeAmount, 0, [BSC.wbnb, tokenAddress], trader.address, (await ethers.provider.getBlock("latest")).timestamp + 300)).wait();
+    expect(await token.balanceOf(trader.address)).gt(beforePancake);
+    await (await wbnb.connect(trader).deposit({ value: tradeAmount })).wait();
+    await (await wbnb.connect(trader).approve(BSC.biswap, tradeAmount)).wait();
+    const beforeBiswap = await token.balanceOf(trader.address);
+    await (await biswap.swapExactTokensForTokensSupportingFeeOnTransferTokens(tradeAmount, 0, [BSC.wbnb, tokenAddress], trader.address, (await ethers.provider.getBlock("latest")).timestamp + 300)).wait();
+    expect(await token.balanceOf(trader.address)).gt(beforeBiswap);
+
+    const ownerWbnb = wbnb.connect(deployer);
+    const fund = E("8");
+    await (await ownerWbnb.deposit({ value: fund })).wait();
+    await (await ownerWbnb.transfer(await vault.getAddress(), fund)).wait();
+    const tokenReserve = E("0.1");
+    const otherReserve = E("0.1");
+    await (await vault.allocateTokenReserve(tokenAddress, tokenReserve)).wait();
+    await (await vault.allocateTokenReserve(BSC.usdt, otherReserve)).wait();
+    const otherBefore = await vault.tokenWbnbReserves(BSC.usdt);
+
+    // Create a real price dislocation with swaps: sell NANO into Pancake (cheaper NANO),
+    // then buy NANO on Biswap (more expensive NANO). addLiquidity would preserve pool price.
+    const ownerToken = token.connect(deployer);
+    const pancakeSell = E("50000000");
+    await (await ownerToken.approve(BSC.pancake, pancakeSell)).wait();
+    await (await pancake.connect(deployer).swapExactTokensForTokensSupportingFeeOnTransferTokens(pancakeSell, 0, [tokenAddress, BSC.wbnb], deployer.address, (await ethers.provider.getBlock("latest")).timestamp + 300)).wait();
+    const biswapBuy = E("5");
+    await (await ownerWbnb.deposit({ value: biswapBuy })).wait();
+    await (await ownerWbnb.approve(BSC.biswap, biswapBuy)).wait();
+    await (await biswap.connect(deployer).swapExactTokensForTokensSupportingFeeOnTransferTokens(biswapBuy, 0, [BSC.wbnb, tokenAddress], deployer.address, (await ethers.provider.getBlock("latest")).timestamp + 300)).wait();
+    await (await vault.executeTokenHeartbeatOrArbitrage(tokenAddress, BSC.pancake, BSC.biswap, E("0.05"), E("0.0001"))).wait();
+    expect(await vault.tokenWbnbReserves(BSC.usdt)).eq(otherBefore);
+    expect(await vault.tokenWbnbReserves(tokenAddress)).gte(tokenReserve + E("0.0001"));
+    expect(await vault.tokenAssetReserves(tokenAddress)).eq(0n);
+    console.log("BSC_FORK_MMVAULT_ISOLATION NANO=" + (await vault.tokenWbnbReserves(tokenAddress)) + " USDT=" + (await vault.tokenWbnbReserves(BSC.usdt)));
+  });
+});

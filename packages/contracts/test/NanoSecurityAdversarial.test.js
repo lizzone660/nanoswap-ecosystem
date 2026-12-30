@@ -1,0 +1,64 @@
+const { expect } = require("chai");
+const { ethers } = require("hardhat");
+const E = ethers.parseEther;
+
+describe("NanoSwap adversarial security regressions", function () {
+  async function deploy(name, ...args) { const c = await (await ethers.getContractFactory(name)).deploy(...args); await c.waitForDeployment(); return c; }
+
+  it("fails closed on zero, stale and incomplete Chainlink rounds (no stale-price fallback is configured)", async function () {
+    const [owner, treasury, developer, buyer, w1, w2, w3] = await ethers.getSigners();
+    const feed = await deploy("AdversarialChainlinkFeed", 8, 200000000000n);
+    const nano = await deploy("NanoToken", treasury.address, E("100000000000"));
+    const wbnb = await deploy("MockWBNB");
+    const factory = await deploy("NanoDexFactory", treasury.address);
+    const router = await deploy("NanoDexRouter", await factory.getAddress(), await wbnb.getAddress());
+    const controller = await deploy("NanoMigrationController", await nano.getAddress(), developer.address, await router.getAddress(), await wbnb.getAddress(), await feed.getAddress(), [w1.address, w2.address, w3.address]);
+    await nano.setMigrationController(await controller.getAddress());
+    expect(await controller.targetBnbWei()).gt(0n);
+    await feed.setRound(2, 0, (await ethers.provider.getBlock("latest")).timestamp, 2);
+    await expect(controller.targetBnbWei()).revertedWith("BAD_BNB_ORACLE");
+    await feed.setRound(3, 200000000000n, (await ethers.provider.getBlock("latest")).timestamp - 86401, 3);
+    await expect(controller.targetBnbWei()).revertedWith("BAD_BNB_ORACLE");
+    await feed.setRound(4, 200000000000n, (await ethers.provider.getBlock("latest")).timestamp, 3);
+    await expect(controller.targetBnbWei()).revertedWith("BAD_BNB_ORACLE");
+  });
+
+  it("rejects unauthorized keeper and owner calls and preserves independent per-token WBNB reserves", async function () {
+    const [owner, treasury, keeper, outsider] = await ethers.getSigners();
+    const wbnb = await deploy("MockWBNB");
+    const tokenA = await deploy("MockERC20", "Asset A", "A", 18);
+    const tokenB = await deploy("MockERC20", "Asset B", "B", 18);
+    const buy = await deploy("MockArbitrageRouter");
+    const sell = await deploy("MockArbitrageRouter");
+    const nanoRouter = await deploy("MockArbitrageRouter");
+    const vault = await deploy("NanoMMVault", treasury.address, await tokenA.getAddress(), await wbnb.getAddress(), await nanoRouter.getAddress(), await buy.getAddress(), await sell.getAddress());
+    await expect(vault.connect(outsider).setKeeper(outsider.address, true)).reverted;
+    await expect(vault.connect(outsider).rebalanceSwap(await buy.getAddress(), await tokenA.getAddress(), await tokenB.getAddress(), 1, 0, (await ethers.provider.getBlock("latest")).timestamp + 60)).revertedWith("KEEPER");
+    await (await wbnb.deposit({ value: E("10") })).wait();
+    await (await wbnb.transfer(await vault.getAddress(), E("10"))).wait();
+    await vault.allocateTokenReserve(await tokenA.getAddress(), E("2"));
+    await vault.allocateTokenReserve(await tokenB.getAddress(), E("3"));
+    expect(await vault.tokenWbnbReserves(await tokenA.getAddress())).eq(E("2"));
+    expect(await vault.tokenWbnbReserves(await tokenB.getAddress())).eq(E("3"));
+    expect(await vault.totalAllocatedWbnb()).eq(E("5"));
+    await expect(vault.allocateTokenReserve(await tokenB.getAddress(), E("6"))).revertedWith("UNALLOCATED_WBNB");
+    expect(await vault.tokenWbnbReserves(await tokenA.getAddress())).eq(E("2"));
+    expect(await vault.tokenWbnbReserves(await tokenB.getAddress())).eq(E("3"));
+  });
+
+  it("blocks a malicious router's nested rebalance call with the reentrancy guard", async function () {
+    const [owner, treasury] = await ethers.getSigners();
+    const tokenA = await deploy("MockERC20", "Asset A", "A", 18);
+    const tokenB = await deploy("MockERC20", "Asset B", "B", 18);
+    const attacker = await deploy("ReentrantMockRouter");
+    const other = await deploy("MockArbitrageRouter");
+    const vault = await deploy("NanoMMVault", treasury.address, await tokenA.getAddress(), await tokenB.getAddress(), await attacker.getAddress(), await other.getAddress(), await other.getAddress());
+    await attacker.setVault(await vault.getAddress());
+    await vault.setKeeper(await attacker.getAddress(), true);
+    await tokenA.transfer(await vault.getAddress(), E("10"));
+    const deadline = (await ethers.provider.getBlock("latest")).timestamp + 120;
+    await vault.rebalanceSwap(await attacker.getAddress(), await tokenA.getAddress(), await tokenB.getAddress(), E("1"), 0, deadline);
+    expect(await attacker.reentryAttempted()).eq(true);
+    expect(await attacker.reentryBlocked()).eq(true);
+  });
+});

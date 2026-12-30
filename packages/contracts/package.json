@@ -6,7 +6,10 @@
     "compile": "hardhat compile",
     "test": "hardhat test",
     "hash": "hardhat run scripts/computeInitHash.js",
-    "clean": "hardhat clean"
+    "clean": "hardhat clean",
+    "test:security": "hardhat test test/NanoSecurityAdversarial.test.js",
+    "test:bsc-fork": "hardhat test test/BSCMainnetFork.test.js",
+    "verify:frontends": "node scripts/verifyFrontendIntegration.js"
   },
   "devDependencies": {
     "@nomicfoundation/hardhat-toolbox": "^5.0.0",

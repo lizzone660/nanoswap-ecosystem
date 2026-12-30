@@ -10,7 +10,7 @@ on:
         description: BSC deployment target, or ci for validation only
         required: true
         type: choice
-        options: [ci, bscTestnet, bscMainnet]
+        options: [ci, bscTestnet]
         default: ci
 permissions:
   contents: write
@@ -22,6 +22,18 @@ jobs:
         working-directory: packages/contracts
     steps:
       - uses: actions/checkout@v4
+      - name: Checkout NanoSwap website for cross-repository ABI verification
+        uses: actions/checkout@v4
+        with:
+          repository: lizzone660/NanoSwap-website-
+          ref: main
+          path: NanoSwap-website-
+      - name: Checkout standalone admin dashboard for cross-repository ABI verification
+        uses: actions/checkout@v4
+        with:
+          repository: lizzone660/NanoSwap-admin-dashboard
+          ref: main
+          path: NanoSwap-admin-dashboard
       - uses: pnpm/action-setup@v4
         with:
           version: 9
@@ -40,6 +52,47 @@ jobs:
           python3 -m py_compile ../bots/cex_and_asia_arbitrage_bridge.py ../bots/social_launch_bot.py ../bots/generate_keeper_wallets.py ../bots/nano_internal_mm_bot.py
           python3 -m unittest discover ../bots -p 'test_*.py'
       - run: pnpm exec hardhat compile
+      - name: Run adversarial oracle, access-control, reserve-isolation and reentrancy tests
+        run: pnpm exec hardhat test test/NanoSecurityAdversarial.test.js
+      - name: Run BSC Mainnet fork deployment, gas, external-router and frontend integration verification
+        env:
+          BSC_FORK_URL: ${{ secrets.BSC_MAINNET_RPC_URL }}
+          NANOSWAP_WEBSITE_DIR: ${{ github.workspace }}/NanoSwap-website-
+          NANOSWAP_ADMIN_DASHBOARD_DIR: ${{ github.workspace }}/NanoSwap-admin-dashboard
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${BSC_FORK_URL:-}" ]; then
+            echo "::warning::BSC_FORK_STATUS=BLOCKED missing BSC_MAINNET_RPC_URL secret; fork and live ABI/address verification were not run."
+            exit 0
+          fi
+          pnpm exec hardhat node --hostname 127.0.0.1 --port 8545 --fork "$BSC_FORK_URL" > /tmp/nanoswap-bsc-fork-node.log 2>&1 &
+          NODE_PID=$!
+          trap 'kill "$NODE_PID" 2>/dev/null || true' EXIT
+          ready=0
+          for attempt in $(seq 1 90); do
+            chain=$(curl --silent --max-time 3 -X POST http://127.0.0.1:8545 -H 'content-type: application/json' --data '{"jsonrpc":"2.0","method":"eth_chainId","params":[],"id":1}' || true)
+            if echo "$chain" | grep -q '"result":"0x38"'; then ready=1; break; fi
+            if ! kill -0 "$NODE_PID" 2>/dev/null; then break; fi
+            sleep 2
+          done
+          if [ "$ready" -ne 1 ]; then
+            echo "::warning::BSC_FORK_STATUS=BLOCKED fork RPC failed to initialize or was rate-limited; no local mock was substituted."
+            tail -n 60 /tmp/nanoswap-bsc-fork-node.log || true
+            exit 0
+          fi
+          export BSC_MAINNET_RPC_URL=http://127.0.0.1:8545
+          set +e
+          pnpm exec hardhat test --network localhost test/BSCMainnetFork.test.js 2>&1 | tee /tmp/nanoswap-bsc-fork.log
+          fork_status=${PIPESTATUS[0]}
+          set -e
+          if grep -q "BSC_FORK_STATUS=BLOCKED" /tmp/nanoswap-bsc-fork.log; then
+            echo "::warning::BSC_FORK_STATUS=BLOCKED upstream RPC unavailable/rate-limited; no mock substitution was used."
+            exit 0
+          fi
+          if [ "$fork_status" -ne 0 ]; then exit "$fork_status"; fi
+          node scripts/exportMainnetEnv.js --input=packages/contracts/deployments/unified-deployment-manifest.json
+          node scripts/verifyFrontendIntegration.js
       - name: Enforce EIP-170 deployed bytecode limit and report sizes
         run: |
           node <<'NODE'
@@ -97,12 +150,13 @@ jobs:
           path: |
             packages/frontend/src/config/deployedAddresses.json
             packages/contracts/deployments/unified-deployment-manifest.json
+            packages/contracts/deployments/bsc-mainnet-fork-gas-report.json
             apps/admin-dashboard/public/deployedAddresses.json
           if-no-files-found: warn
       - name: Run complete Hardhat regression suite
         run: pnpm exec hardhat test
   deploy:
-    if: github.event_name == 'workflow_dispatch' && inputs.network != 'ci'
+    if: github.event_name == 'workflow_dispatch' && inputs.network == 'bscTestnet'
     needs: test
     runs-on: ubuntu-latest
     environment: ${{ inputs.network }}
