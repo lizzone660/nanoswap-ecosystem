@@ -74,6 +74,27 @@ jobs:
       - run: pnpm exec hardhat compile
       - name: Run NanoHeavyStressSmoke integration suite
         run: pnpm exec hardhat test test/NanoHeavyStressSmoke.test.js
+      - name: Run complete local 24-hour deployment and bot simulation
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm exec hardhat node --hostname 127.0.0.1 > /tmp/nanoswap-hardhat-node.log 2>&1 &
+          NODE_PID=$!
+          trap 'kill "$NODE_PID" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 60); do
+            if curl --silent --show-error --fail -X POST http://127.0.0.1:8545 -H 'content-type: application/json' --data '{"jsonrpc":"2.0","method":"eth_chainId","params":[],"id":1}' | grep -q '0x7a69'; then break; fi
+            if [ "$attempt" -eq 60 ]; then cat /tmp/nanoswap-hardhat-node.log; exit 1; fi
+            sleep 1
+          done
+          pnpm exec hardhat run scripts/deployAll.js --network localhost
+          pnpm exec hardhat run scripts/simulate24h.js --network localhost
+          test -s deployments/unified-deployment-manifest.json
+          echo 'Verified local Hardhat deployment + 24-hour simulation completed.'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nanoswap-24h-simulation-manifest
+          path: packages/frontend/src/config/deployedAddresses.json
+          if-no-files-found: error
       - name: Run complete Hardhat regression suite
         run: pnpm exec hardhat test
   deploy:
@@ -107,6 +128,7 @@ jobs:
           NANO_BNB_USD_FEED: ${{ secrets.NANO_BNB_USD_FEED }}
           NANO_ADMIN_PROFIT_WALLET: ${{ secrets.NANO_ADMIN_PROFIT_WALLET }}
           NANO_KEEPER_SIGNER_ADDRESS: ${{ secrets.NANO_KEEPER_SIGNER_ADDRESS }}
+          NANO_KEEPER_ADDRESS: ${{ secrets.NANO_KEEPER_ADDRESS }}
           NANO_CEX_HOT_WALLETS: ${{ secrets.NANO_CEX_HOT_WALLETS }}
         run: pnpm exec hardhat run scripts/deployAll.js --network ${{ inputs.network }}
       - name: Commit generated deployment addresses

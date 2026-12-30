@@ -338,6 +338,38 @@ async function main() {
   await advance(3600);
   await (await treasury.connect(users[1]).checkAndSweep()).wait();
 
+  // Isolated NanoMMVault bot heartbeats for canonical NANO and two graduated public tokens.
+  const botTokens = [
+    { label: "Canonical $NANO", token: d.nano },
+    ...launched.filter((item) => !item.promo && item.index <= 53).slice(0, 2).map((item) => ({ label: "Public token #" + item.index, token: item.token })),
+  ];
+  const botMetrics = [];
+  for (const item of botTokens) {
+    const allocation = E("0.003");
+    await (await mmVault.allocateTokenReserve(item.token, allocation)).wait();
+    const beforeReserve = await mmVault.tokenWbnbReserves(item.token);
+    await (await mmVault.executeTokenHeartbeatOrArbitrage(item.token, d.routers.nano, d.routers.pancakeswap, allocation, 0)).wait();
+    const heldAsset = await mmVault.tokenAssetReserves(item.token);
+    if (heldAsset === 0n || (await mmVault.tokenWbnbReserves(item.token)) !== beforeReserve - allocation) {
+      throw new Error("NanoMMVault buy heartbeat isolation failed for " + item.label);
+    }
+    await (await mmVault.executeTokenHeartbeatOrArbitrage(item.token, d.routers.nano, d.routers.pancakeswap, 0, 0)).wait();
+    const finalAsset = await mmVault.tokenAssetReserves(item.token);
+    const finalReserve = await mmVault.tokenWbnbReserves(item.token);
+    if (finalAsset !== 0n || finalReserve === 0n) throw new Error("NanoMMVault sell heartbeat/reserve retention failed for " + item.label);
+    botMetrics.push({ label: item.label, token: item.token, allocated: allocation, wbnbReserve: finalReserve, assetReserve: finalAsset, pnl: finalReserve - allocation });
+  }
+  for (let i = 0; i < botTokens.length; i++) {
+    for (let j = i + 1; j < botTokens.length; j++) {
+      if ((await mmVault.tokenWbnbReserves(botTokens[i].token)) === (await mmVault.tokenWbnbReserves(botTokens[j].token)) && botTokens[i].token.toLowerCase() !== botTokens[j].token.toLowerCase()) {
+        // Equal values are valid; token-keyed reserve slots are the isolation invariant.
+        if ((await mmVault.tokenAssetReserves(botTokens[i].token)) !== 0n || (await mmVault.tokenAssetReserves(botTokens[j].token)) !== 0n) throw new Error("Cross-token asset reserve contamination");
+      }
+    }
+  }
+  console.log("NanoMMVault isolated token heartbeats:", botMetrics.length, "tokens");
+  for (const m of botMetrics) console.log("MMVAULT_TOKEN", m.label, m.token, "WBNB reserve", ethers.formatEther(m.wbnbReserve), "asset reserve", ethers.formatEther(m.assetReserve), "realized P/L WBNB", ethers.formatEther(m.pnl));
+
   const v2UsdtFees = (await usdt.balanceOf(d.treasury)) - usdtTreasuryBefore;
   const elapsed = (await ethers.provider.getBlock("latest")).timestamp - startTimestamp;
   if (elapsed < 86400) await advance(86400 - elapsed);
@@ -360,6 +392,8 @@ async function main() {
   console.log("Automatic developer payouts:", autoDev.length, "events;", ethers.formatEther(autoDevTotal), "WBNB total");
   console.log("Ecosystem auto-sweeps:", sweepEvents.length, "events;", ethers.formatEther(sweepTotal), "WBNB total");
   console.log("NanoMMVault allocation:", ethers.formatEther(mmDelta), "WBNB");
+  console.log("NanoMMVault isolated bot reserve total:", ethers.formatEther(await mmVault.totalAllocatedWbnb()), "WBNB; token buckets:", botMetrics.length);
+  console.log("NanoMMVault realized bot P/L total:", ethers.formatEther(botMetrics.reduce((sum, item) => sum + item.pnl, 0n)), "WBNB");
   console.log("Admin WBNB balance delta:", ethers.formatEther(adminDelta));
   console.log("Treasury WBNB balance delta:", ethers.formatEther(treasuryDelta));
   console.log("V2 USDT fee inflows:", ethers.formatUnits(v2UsdtFees, decimals), "USDT (DeFi MEV, SocialFi launches, Commerce SBTs).");

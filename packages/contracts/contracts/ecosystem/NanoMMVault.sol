@@ -19,7 +19,10 @@ contract NanoMMVault is Ownable,ReentrancyGuard {
  address public immutable treasury; address public immutable nano; address public immutable wbnb;
  address public immutable nanoRouter; address public immutable pancakeRouter; address public immutable biswapRouter;
  address public keeperSigner; mapping(address=>bool) public keepers; mapping(address=>uint256) public keeperNonces;
+ mapping(address=>uint256) public tokenWbnbReserves; mapping(address=>uint256) public tokenAssetReserves; uint256 public totalAllocatedWbnb;
  event KeeperSet(address indexed keeper,bool allowed); event KeeperSignerSet(address indexed signer);
+ event TokenReserveAllocated(address indexed token,uint256 wbnbAmount,uint256 totalTokenReserve);
+ event TokenHeartbeatOrArbitrage(address indexed keeper,address indexed token,address indexed buyRouter,address sellRouter,uint256 wbnbIn,uint256 assetOut,uint256 wbnbOut,uint256 profit,uint256 remainingWbnbReserve,uint256 remainingAssetReserve);
  event Rebalanced(address indexed keeper,address indexed router,address indexed tokenIn,address tokenOut,uint256 amountIn,uint256 amountOut);
  event TriDexArbitrageExecuted(address indexed keeper,address indexed buyRouter,address indexed sellRouter,address tokenA,address tokenB,uint256 amountIn,uint256 amountOut,uint256 profit);
  constructor(address t,address n,address w,address nr,address pr,address br) Ownable(msg.sender) {
@@ -64,6 +67,48 @@ contract NanoMMVault is Ownable,ReentrancyGuard {
   profit=finalA-initialA;keeperNonces[k]=nonce+1;
   emit TriDexArbitrageExecuted(k,buyRouter,sellRouter,tokenA,tokenB,amountIn,finalA,profit);
  }
+ // Owner allocates already-funded WBNB to one token bucket. Allocations cannot exceed unassigned WBNB.
+ function allocateTokenReserve(address token,uint256 wbnbAmount) external onlyOwner nonReentrant {
+  require(token!=address(0)&&token!=wbnb&&wbnbAmount>0,"RESERVE_ARGS");
+  uint256 balance=IERC20(wbnb).balanceOf(address(this));
+  require(balance>=totalAllocatedWbnb&&wbnbAmount<=balance-totalAllocatedWbnb,"UNALLOCATED_WBNB");
+  tokenWbnbReserves[token]+=wbnbAmount;totalAllocatedWbnb+=wbnbAmount;
+  emit TokenReserveAllocated(token,wbnbAmount,tokenWbnbReserves[token]);
+ }
+ // Heartbeat mode (wbnbIn>0,minProfitOut=0) buys and isolates token inventory.
+ // Close mode (wbnbIn=0) sells only that token's tracked inventory.
+ // Arbitrage mode (both values >0) performs a two-router round trip and retains verified profit.
+ function executeTokenHeartbeatOrArbitrage(address token,address buyRouter,address sellRouter,uint256 wbnbIn,uint256 minProfitOut) external onlyKeeper nonReentrant returns(uint256 wbnbOut){
+  require(token!=address(0)&&token!=wbnb&&_allowedRouter(buyRouter)&&_allowedRouter(sellRouter),"TOKEN_TRADE_ARGS");
+  uint256 reserve=tokenWbnbReserves[token];uint256 assetReserve=tokenAssetReserves[token];
+  if(wbnbIn>0){
+   require(wbnbIn<=reserve,"TOKEN_RESERVE");
+   uint256 beforeAsset=IERC20(token).balanceOf(address(this));
+   IERC20(wbnb).forceApprove(buyRouter,wbnbIn);
+   uint256[] memory q=INanoMMRouter(buyRouter).getAmountsOut(wbnbIn,_path(wbnb,token));require(q.length==2&&q[1]>0,"TOKEN_BUY_QUOTE");
+   _swapRouter(buyRouter,wbnb,token,wbnbIn,q[1]*9950/10000,block.timestamp+300);
+   IERC20(wbnb).forceApprove(buyRouter,0);
+   uint256 bought=IERC20(token).balanceOf(address(this))-beforeAsset;require(bought>0,"TOKEN_BUY_ZERO");
+   tokenWbnbReserves[token]=reserve-wbnbIn;totalAllocatedWbnb-=wbnbIn;tokenAssetReserves[token]=assetReserve+bought;
+   if(minProfitOut==0){emit TokenHeartbeatOrArbitrage(msg.sender,token,buyRouter,sellRouter,wbnbIn,bought,0,0,tokenWbnbReserves[token],tokenAssetReserves[token]);return 0;}
+   uint256 beforeWbnb=IERC20(wbnb).balanceOf(address(this));
+   IERC20(token).forceApprove(sellRouter,bought);
+   uint256[] memory sellQuote=INanoMMRouter(sellRouter).getAmountsOut(bought,_path(token,wbnb));require(sellQuote.length==2,"TOKEN_SELL_QUOTE");
+   _swapRouter(sellRouter,token,wbnb,bought,wbnbIn+minProfitOut,block.timestamp+300);IERC20(token).forceApprove(sellRouter,0);
+   wbnbOut=IERC20(wbnb).balanceOf(address(this))-beforeWbnb;require(wbnbOut>=wbnbIn+minProfitOut,"TOKEN_PROFIT");
+   tokenAssetReserves[token]=assetReserve;tokenWbnbReserves[token]+=wbnbOut;totalAllocatedWbnb+=wbnbOut;
+   emit TokenHeartbeatOrArbitrage(msg.sender,token,buyRouter,sellRouter,wbnbIn,bought,wbnbOut,wbnbOut-wbnbIn,tokenWbnbReserves[token],tokenAssetReserves[token]);
+   return wbnbOut;
+  }
+  require(assetReserve>0,"NO_TOKEN_INVENTORY");
+  uint256 beforeOut=IERC20(wbnb).balanceOf(address(this));
+  IERC20(token).forceApprove(sellRouter,assetReserve);
+  _swapRouter(sellRouter,token,wbnb,assetReserve,minProfitOut,block.timestamp+300);IERC20(token).forceApprove(sellRouter,0);
+  wbnbOut=IERC20(wbnb).balanceOf(address(this))-beforeOut;require(wbnbOut>=minProfitOut,"TOKEN_SELL_MIN");
+  tokenAssetReserves[token]=0;tokenWbnbReserves[token]+=wbnbOut;totalAllocatedWbnb+=wbnbOut;
+  emit TokenHeartbeatOrArbitrage(msg.sender,token,buyRouter,sellRouter,0,assetReserve,wbnbOut,0,tokenWbnbReserves[token],0);
+ }
+ function _allowedRouter(address r) private view returns(bool){return r==nanoRouter||r==pancakeRouter||r==biswapRouter;}
  function _path(address a,address b) private pure returns(address[] memory p){p=new address[](2);p[0]=a;p[1]=b;}
  function _rebalance(address k,address r,address ti,address to,uint256 a,uint256 m,uint256 d) private returns(uint256 out){
   require(r==nanoRouter||r==pancakeRouter||r==biswapRouter,"ROUTER_NOT_ALLOWED");
