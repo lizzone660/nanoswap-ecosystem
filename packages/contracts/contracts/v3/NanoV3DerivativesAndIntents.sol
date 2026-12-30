@@ -26,6 +26,10 @@ contract NanoV3DerivativesAndIntents is Ownable,ReentrancyGuard {
  struct OptionSeries { address writer; address buyer; address asset; uint128 amount; uint128 strikeWbnb; uint128 premiumWbnb; uint64 expiry; bool isCall; bool purchased; bool settled; }
  mapping(bytes32=>bool) public usedIntent;
  mapping(address=>uint256) public nonces;
+ mapping(address=>mapping(uint256=>bool)) public usedNonces;
+ bytes32 private constant RFQ_TYPEHASH=keccak256("RfqIntent(address maker,address tokenIn,address tokenOut,uint128 amountIn,uint128 minOut,uint128 minSolverOut,uint256 nonce,uint256 deadline,uint256 chainId,address verifyingContract)");
+ bytes32 private immutable DOMAIN_SEPARATOR;
+
  mapping(bytes32=>Position) public positions;
  mapping(bytes32=>uint256) public subAccountMargin;
  mapping(uint256=>WhaleOrder) public whaleOrders;
@@ -42,7 +46,7 @@ contract NanoV3DerivativesAndIntents is Ownable,ReentrancyGuard {
  event CoveredOptionPurchased(uint256 indexed id,address indexed buyer,uint256 premiumWbnb,uint256 feeWbnb);
  event CoveredOptionExercised(uint256 indexed id,address indexed buyer,uint256 payoutWbnb);
  event CoveredOptionExpired(uint256 indexed id);
- constructor(address wrapped,address feeTreasury,address signer) Ownable(msg.sender){require(wrapped.code.length>0&&feeTreasury.code.length>0&&signer!=address(0),"CONFIG");wbnb=wrapped;treasury=feeTreasury;oracleSigner=signer;}
+ constructor(address wrapped,address feeTreasury,address signer) Ownable(msg.sender){require(wrapped.code.length>0&&feeTreasury.code.length>0&&signer!=address(0),"CONFIG");wbnb=wrapped;treasury=feeTreasury;oracleSigner=signer;DOMAIN_SEPARATOR=keccak256(abi.encode(keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"),keccak256("NanoSwap V3 RFQ"),keccak256("1"),block.chainid,address(this)));}
  function fillIntent(address owner,address tokenIn,address tokenOut,uint128 amountIn,uint128 minOut,uint64 deadline,uint64 nonce,bytes calldata signature,uint256 amountOut) external nonReentrant {
   require(block.timestamp<=deadline&&nonce==nonces[owner]&&owner!=address(0),"INTENT_EXPIRED");
   bytes32 digest=keccak256(abi.encode(address(this),block.chainid,owner,tokenIn,tokenOut,amountIn,minOut,deadline,nonce)).toEthSignedMessageHash();
@@ -54,6 +58,19 @@ contract NanoV3DerivativesAndIntents is Ownable,ReentrancyGuard {
   uint256 fee=tokenOut==wbnb?amountOut*25/100_000:0;
   if(fee>0){IERC20(wbnb).safeTransferFrom(msg.sender,treasury,fee);INanoV3FeeSink(treasury).notifyFee(wbnb,fee);}
   emit IntentFilled(digest,owner,msg.sender,amountIn,amountOut,fee);
+ }
+ function fillSignedRfqIntent(address maker,address tokenIn,address tokenOut,uint128 amountIn,uint128 minOut,uint128 minSolverOut,uint256 nonce,uint256 deadline,bytes calldata signature,uint256 solverOut) external nonReentrant {
+  require(maker!=address(0)&&tokenIn!=address(0)&&tokenOut!=address(0)&&amountIn>0&&block.timestamp<=deadline,"RFQ_EXPIRED");
+  require(!usedNonces[maker][nonce]&&solverOut>=minOut&&solverOut>=minSolverOut,"RFQ_QUOTE");
+  bytes32 structHash=keccak256(abi.encode(RFQ_TYPEHASH,maker,tokenIn,tokenOut,amountIn,minOut,minSolverOut,nonce,deadline,block.chainid,address(this)));
+  bytes32 digest=keccak256(abi.encodePacked("\\x19\\x01",DOMAIN_SEPARATOR,structHash));
+  require(digest.recover(signature)==maker,"RFQ_SIGNATURE");
+  usedNonces[maker][nonce]=true;
+  IERC20(tokenIn).safeTransferFrom(maker,msg.sender,amountIn);
+  IERC20(tokenOut).safeTransferFrom(msg.sender,maker,solverOut);
+  uint256 fee=tokenOut==wbnb?solverOut*25/100_000:0;
+  if(fee>0){IERC20(wbnb).safeTransferFrom(msg.sender,treasury,fee);INanoV3FeeSink(treasury).notifyFee(wbnb,fee);}
+  emit IntentFilled(digest,maker,msg.sender,amountIn,solverOut,fee);
  }
  function accountKey(address trader,uint32 subId) public pure returns(bytes32){return keccak256(abi.encode(trader,subId));}
  function depositMargin(uint32 subId,uint256 amount) external {require(amount>0,"AMOUNT");bytes32 key=accountKey(msg.sender,subId);IERC20(wbnb).safeTransferFrom(msg.sender,address(this),amount);subAccountMargin[key]+=amount;emit MarginDeposited(key,msg.sender,amount);}
