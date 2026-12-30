@@ -124,8 +124,9 @@ contract NanoV3YieldAndSocialEngine is Ownable,ReentrancyGuard {
   require(ok&&out.length==64,"ADAPTER_CALL");(collateralValue,debtValue)=abi.decode(out,(uint256,uint256));
   require(debtValue>0&&collateralValue*BPS/debtValue>=12_000&&collateralValue<=initialAmount*5,"HEALTH_FACTOR");
   require(collateralValue<=type(uint128).max-uint256(v.totalAssets),"COLLATERAL_SIZE");
-  uint256 afterBalance=IERC20(wbnb).balanceOf(address(this));require(afterBalance>=beforeBalance&&afterBalance-beforeBalance>=collateralValue,"COLLATERAL_NOT_RETURNED");
-  v.totalAssets+=uint128(collateralValue);
+  uint256 afterBalance=IERC20(wbnb).balanceOf(address(this));require(afterBalance>=beforeBalance&&afterBalance-beforeBalance>=initialAmount,"COLLATERAL_NOT_RETURNED");
+  // Adapter returns peak flash exposure/debt metrics; only realized WBNB is capitalized.
+  v.totalAssets+=uint128(initialAmount);
  }
  function rebalanceDeltaNeutral(uint256 id,int256 fundingDelta) external nonReentrant {
   Vault storage v=vaults[id];require(v.enabled&&v.asset==wbnb&&msg.sender==v.manager&&fundingDelta!=0,"MANAGER");

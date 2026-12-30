@@ -77,6 +77,11 @@ contract NanoV3DerivativesAndIntents is Ownable,ReentrancyGuard {
  }
  function accountKey(address trader,uint32 subId) public pure returns(bytes32){return keccak256(abi.encode(trader,subId));}
  function depositMargin(uint32 subId,uint256 amount) external {require(amount>0,"AMOUNT");bytes32 key=accountKey(msg.sender,subId);IERC20(wbnb).safeTransferFrom(msg.sender,address(this),amount);subAccountMargin[key]+=amount;emit MarginDeposited(key,msg.sender,amount);}
+ function depositMarginFor(address account,uint32 subId,uint256 amount) external {
+  require(authorizedHedgeAdapters[msg.sender]&&account!=address(0)&&amount>0,"HEDGE_ADAPTER");
+  bytes32 key=accountKey(account,subId); IERC20(wbnb).safeTransferFrom(msg.sender,address(this),amount);
+  subAccountMargin[key]+=amount; emit MarginDeposited(key,msg.sender,amount);
+ }
  function withdrawMargin(uint32 subId,uint256 amount) external nonReentrant {
   bytes32 key=accountKey(msg.sender,subId);require(amount>0&&subAccountMargin[key]>=amount,"MARGIN");
   subAccountMargin[key]-=amount;IERC20(wbnb).safeTransfer(msg.sender,amount);
