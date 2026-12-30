@@ -130,6 +130,13 @@ contract NanoMMVault is Ownable,ReentrancyGuard {
  function _swapRouter(address r,address ti,address to,uint256 amount,uint256 minOut,uint256 deadline) private returns(uint256 out){
   require(block.timestamp<=deadline&&amount>0&&ti!=to,"SWAP_ARGS");
   address pair=INanoMMFactory(INanoMMRouter(r).factory()).getPair(ti,to);require(pair!=address(0),"PAIR");
+  (bool customPair,bytes memory feeProbe)=pair.staticcall(abi.encodeWithSignature("swapFeeBps()"));
+  if(!customPair||feeProbe.length<32){
+   uint256 beforeExternalOut=IERC20(to).balanceOf(address(this));
+   (bool ok,bytes memory data)=r.call(abi.encodeWithSignature("swapExactTokensForTokensSupportingFeeOnTransferTokens(uint256,uint256,address[],address,uint256)",amount,minOut,_path(ti,to),address(this),deadline));
+   if(!ok){assembly{revert(add(data,32),mload(data))}}
+   out=IERC20(to).balanceOf(address(this))-beforeExternalOut;require(out>=minOut,"SLIPPAGE");return out;
+  }
   uint256 beforeOut=IERC20(to).balanceOf(address(this));
   // Transfer first, then read reserves: taxed-token hooks may route treasury fees through this pair.
   IERC20(ti).safeTransfer(pair,amount);
