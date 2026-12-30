@@ -615,9 +615,7 @@ async function main() {
       if (!pairMeta) throw new Error("Tax event references an unregistered DEX pair for token " + item.index);
       const dex = pairMeta.dex; const protocol = event.args.protocolTax; const creatorTax = event.args.creatorTax;
       const gross = protocol + creatorTax;
-      const dexCount = item.selectedDexMask === 1 ? 1 : (item.selectedDexMask === 3 ? 2 : 3);
-      const primaryFullTier = pairMeta.dex === 0 && (dexCount === 1 || dexCount === 3);
-      const treasuryShare = primaryFullTier ? gross : gross - gross / 2n;
+      const treasuryShare = event.args.creatorRecipient === ethers.ZeroAddress ? gross : gross - gross / 2n;
       publicDexTax[dex].protocol += protocol; publicDexTax[dex].creator += creatorTax;
       publicDexTax[dex].gross += gross; publicDexTax[dex].treasury += treasuryShare; publicDexTax[dex].events++;
       expectedTreasuryCredit += treasuryShare; publicGrossTaxTotal += gross; publicTreasuryTaxTotal += treasuryShare; publicTaxEventCount++;
@@ -654,7 +652,7 @@ async function main() {
     const dexCount = item.selectedDexMask === 1 ? 1 : (item.selectedDexMask === 3 ? 2 : 3);
     const token = await at("NanoCurveToken", item.token);
     const events = await token.queryFilter(token.filters.TradingTaxCollected(), startBlock, "latest");
-    let amount = 0n; for (const event of events) { const pairMeta = publicPairMeta.get(event.args.pair.toLowerCase()); const total = event.args.protocolTax + event.args.creatorTax; amount += (pairMeta.dex === 0 && (dexCount === 1 || dexCount === 3)) ? total : total - total / 2n; }
+    let amount = 0n; for (const event of events) { const total = event.args.protocolTax + event.args.creatorTax; amount += event.args.creatorRecipient === ethers.ZeroAddress ? total : total - total / 2n; }
     publicTaxByCohort[dexCount === 1 ? "oneDex" : (dexCount === 2 ? "twoDex" : "threeDex")] += amount;
   }
   const projectFundEvents = await migration.queryFilter(migration.filters.ProjectManagementFunded(), lifecycleStartBlock, "latest");
