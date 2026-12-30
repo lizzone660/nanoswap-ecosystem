@@ -126,4 +126,42 @@ it("rejects manual dev claims from callers other than NANO_ADMIN_PROFIT_WALLET",
   expect(await tr.devAccruedWbnb()).eq(0n);
  });
 
+it("swaps ERC-20 protocol tax into WBNB and credits the observed output 50/50",async()=>{
+ const w=await deployMock("MockWBNB"),u=await deployMock("MockERC20","USDT","USDT",18),n=await deployMock("MockERC20","NANO","NANO",18),asset=await deployMock("MockERC20","FEE","FEE",18);
+ const feed=await deployMock("MockPriceFeed",8,200000000000n),router=await deployMock("MockTreasuryRouter",await w.getAddress());
+ const tr=await deployMock("NanoTreasurySplitter",admin.address,await n.getAddress(),await u.getAddress());
+ await tr.configureSettlement(await w.getAddress(),await router.getAddress(),await feed.getAddress(),100,86400);
+ await w.deposit({value:E("1")});await w.transfer(await router.getAddress(),E("1"));
+ await router.setQuote(E("1"),E("1"));await asset.transfer(await tr.getAddress(),E("100"));
+ const assetAddress=await asset.getAddress();await ethers.provider.send("hardhat_setBalance",[assetAddress,"0x1000000000000000000"]);await ethers.provider.send("hardhat_impersonateAccount",[assetAddress]);
+ const assetSigner=await ethers.getSigner(assetAddress);await tr.connect(assetSigner).creditERC20Fee(assetAddress,E("100"));
+ await ethers.provider.send("hardhat_stopImpersonatingAccount",[assetAddress]);
+ expect(await tr.devAccruedWbnb()).eq(E("0.5"));expect(await tr.ecosystemAccruedWbnb()).eq(E("0.5"));
+ expect(await w.balanceOf(await tr.getAddress())).eq(E("1"));
+});
+it("falls back to the NanoDexRouter quote when the Chainlink round is stale",async()=>{
+ const w=await deployMock("MockWBNB"),u=await deployMock("MockERC20","USDT","USDT",18),n=await deployMock("MockERC20","NANO","NANO",18);
+ const now=(await ethers.provider.getBlock("latest")).timestamp;
+ const feed=await deployMock("MockTreasuryOracle",8,200000000000n,now),router=await deployMock("MockTreasuryRouter",await w.getAddress());
+ await router.setQuote(E("2000"),E("0"));
+ const tr=await deployMock("NanoTreasurySplitter",admin.address,await n.getAddress(),await u.getAddress());
+ await tr.configureSettlement(await w.getAddress(),await router.getAddress(),await feed.getAddress(),100,60);
+ await feed.setUpdatedAt(now-3600);
+ await owner.sendTransaction({to:await tr.getAddress(),value:E("1")});
+ expect(await tr.devAccruedUsdE8()).eq(100000000000n);
+ expect(await tr.ecosystemAccruedUsdE8()).eq(100000000000n);
+});
+it("reverts ERC-20 conversion when actual WBNB output violates minAmountOut slippage guard",async()=>{
+ const w=await deployMock("MockWBNB"),u=await deployMock("MockERC20","USDT","USDT",18),n=await deployMock("MockERC20","NANO","NANO",18),asset=await deployMock("MockERC20","FEE","FEE",18);
+ const feed=await deployMock("MockPriceFeed",8,200000000000n),router=await deployMock("MockTreasuryRouter",await w.getAddress());
+ const tr=await deployMock("NanoTreasurySplitter",admin.address,await n.getAddress(),await u.getAddress());
+ await tr.configureSettlement(await w.getAddress(),await router.getAddress(),await feed.getAddress(),100,86400);
+ await w.deposit({value:E("1")});await w.transfer(await router.getAddress(),E("1"));
+ await router.setQuote(E("1"),E("0.98"));await asset.transfer(await tr.getAddress(),E("100"));
+ const assetAddress=await asset.getAddress();await ethers.provider.send("hardhat_setBalance",[assetAddress,"0x1000000000000000000"]);await ethers.provider.send("hardhat_impersonateAccount",[assetAddress]);
+ const assetSigner=await ethers.getSigner(assetAddress);
+ await expect(tr.connect(assetSigner).creditERC20Fee(assetAddress,E("100"))).revertedWith("SLIPPAGE");
+ await ethers.provider.send("hardhat_stopImpersonatingAccount",[assetAddress]);
+});
+
 });
