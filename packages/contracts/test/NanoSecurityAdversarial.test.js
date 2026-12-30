@@ -113,4 +113,34 @@ describe("NanoSwap adversarial security regressions", function () {
     expect(await treasury.devAccruedWbnb()).gt(devBefore);
   });
 
+  it("binds the gasless relayer fee to the user's signature", async function () {
+    const [owner, user, relayer] = await ethers.getSigners();
+    const placeholderNano = await deploy("MockERC20", "Placeholder", "PH", 18);
+    const usdt = await deploy("MockERC20", "Tether", "USDT", 18);
+    const wbnb = await deploy("MockWBNB");
+    const router = await deploy("MockV2Router");
+    const feed = await deploy("AdversarialChainlinkFeed", 8, 200000000000n);
+    const treasury = await deploy("NanoTreasurySplitter", owner.address, await placeholderNano.getAddress(), await usdt.getAddress());
+    await treasury.configureSettlement(await wbnb.getAddress(), await router.getAddress(), await feed.getAddress(), 100, 86400);
+    const engine = await deploy("NanoV3YieldAndSocialEngine", await wbnb.getAddress(), await usdt.getAddress(), await treasury.getAddress(), "0x000000000000000000000000000000000000dEaD");
+    const target = await deploy("MockERC20", "Target", "TGT", 18);
+    await engine.setRelayer(relayer.address, true);
+    await wbnb.connect(user).deposit({ value: E("1") });
+    await wbnb.connect(user).approve(await engine.getAddress(), E("1"));
+    const callData = target.interface.encodeFunctionData("mint", [user.address, 1n]);
+    const chainId = (await ethers.provider.getNetwork()).chainId;
+    const deadline = (await ethers.provider.getBlock("latest")).timestamp + 3600;
+    const fee = E("0.01");
+    const coder = ethers.AbiCoder.defaultAbiCoder();
+    const digestFor = (amount, nonce) => ethers.keccak256(coder.encode(
+      ["address", "uint256", "address", "address", "address", "bytes32", "uint256", "uint256", "uint256"],
+      [engine.target, chainId, user.address, relayer.address, target.target, ethers.keccak256(callData), amount, nonce, deadline]
+    ));
+    const signature = await user.signMessage(ethers.getBytes(digestFor(fee, 0n)));
+    await engine.connect(relayer).gaslessUSDT(user.address, target.target, callData, fee, 0, deadline, signature);
+    expect(await target.balanceOf(user.address)).eq(1n);
+    const alteredFeeSignature = await user.signMessage(ethers.getBytes(digestFor(fee, 1n)));
+    await expect(engine.connect(relayer).gaslessUSDT(user.address, target.target, callData, E("0.02"), 1, deadline, alteredFeeSignature)).to.be.revertedWith("SIGNATURE");
+  });
+
 });
