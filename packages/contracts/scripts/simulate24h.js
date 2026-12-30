@@ -49,7 +49,11 @@ async function main() {
   const feed = await at("MockPriceFeed", d.external.priceFeed);
   const migration = await at("NanoMigrationController", d.migrationController);
   const launchpad = await at("NanoLaunchpad", d.launchpad);
-  const mmVault = await at("NanoMMVault", d.ecosystem.mmVault);
+  const mmVault = (await at("NanoMMVault", d.ecosystem.mmVault)).connect(admin);
+  const botKeeperAddress = await admin.getAddress();
+  if (!(await mmVault.keepers(botKeeperAddress))) await (await mmVault.setKeeper(botKeeperAddress, true)).wait();
+  if (!(await mmVault.keepers(botKeeperAddress))) throw new Error("Local Hardhat bot signer is not authorized as NanoMMVault keeper");
+  console.log("NanoMMVault simulation keeper:", botKeeperAddress);
   const usdt = await at("MockERC20", d.external.usdt);
   const usdtTreasuryBefore = await usdt.balanceOf(d.treasury);
   const startTimestamp = (await ethers.provider.getBlock("latest")).timestamp;
