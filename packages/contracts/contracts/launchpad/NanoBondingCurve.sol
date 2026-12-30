@@ -70,7 +70,9 @@ contract NanoCurveToken is ERC20 {
   bool curveTrade=((from==curve&&to!=address(0))||(to==curve&&from!=address(0)))&&from!=address(0)&&to!=address(0);
   uint256 protocolTax;uint256 creatorTax;
   if(dexTrade) {
-   protocolTax=Math.mulDiv(value,protocolTaxBps,10_000);
+   // Treasury-originated conversion swaps must not recursively tax their own
+   // protocol-fee inventory when the splitter sells it for WBNB.
+   if(from!=treasury) protocolTax=Math.mulDiv(value,protocolTaxBps,10_000);
    uint16 dexCreatorBps=from==pair?buyTaxBps:sellTaxBps;
    if(!taxExempt[from]&&!taxExempt[to]&&dexCreatorBps>0)creatorTax=Math.mulDiv(value,dexCreatorBps,10_000);
   } else if(curveTrade) {
