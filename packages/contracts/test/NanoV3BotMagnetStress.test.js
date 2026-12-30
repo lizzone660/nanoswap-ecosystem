@@ -24,7 +24,7 @@ describe("NanoSwap V3 bot-magnet engine", function () {
     await pool.addLiquidity(id,ethers.parseEther("5"),ethers.parseEther("10000"));
     const receiver=await deploy("NanoV3FlashLoanTestReceiver",pool.target);
     await wbnb.transfer(receiver.target,ethers.parseEther("1"));
-    return {owner,trader,wbnb,usdt,treasury,pool,id,receiver,mm,liquidity,asia,keeper,deploy};
+    return {owner,trader,wbnb,usdt,treasury,pool,id,receiver,router,factory,mm,liquidity,asia,keeper,deploy};
   }
 
   it("prices singleton swaps at the configured 0.025% tier and credits the WBNB 50/50 ledger",async function(){
