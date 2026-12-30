@@ -195,7 +195,8 @@ describe("NanoTokenLifecycle — Milestone 2.5", function () {
       const lhs = tokenReserve * (await controller.virtualBnbReserve());
       const rhs = bnbReserve * (await controller.virtualNanoReserve());
       const delta = lhs > rhs ? lhs - rhs : rhs - lhs;
-      expect(delta).lte(await controller.virtualBnbReserve());
+      // The third venue receives integer-division remainders; bound per-venue price drift by two wei per reserve side.
+      expect(delta).lte(2n * ((await controller.virtualNanoReserve()) + (await controller.virtualBnbReserve())));
     }
 
     // Lift the NanoSwap spot price, then record a full hour of bounded five-minute TWAP samples.
