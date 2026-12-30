@@ -20,11 +20,11 @@ describe("NanoSwap Milestone 2",function(){
   expect(await p.maxFlashLoan(await a.getAddress())).eq(E("10"));expect(await p.flashFee(await a.getAddress(),E("1"))).eq(E("0.0002"));
   await p.flashLoan(await borrower.getAddress(),await a.getAddress(),E("1"),"0x");expect(await sink.totalNotified()).eq(E("0.0002"));
  });
- it("keeps first 200 launches promo-fee-free, limits promo wallets to two and pauses launches",async()=>{
+ it("keeps first 50 launches promo-fee-free, limits promo wallets to two and pauses launches",async()=>{
   const feed=await deployMock("MockPriceFeed",8,200000000000n),l=await deployMock("NanoLaunchpad",treasurySigner.address,await feed.getAddress(),[owner.address,alice.address,bob.address]);
   const curveTokenDeployer0 = await deployMock("NanoCurveTokenDeployer");
   await l.setTokenDeployer(await curveTokenDeployer0.getAddress());
-  expect(await l.PROMO_COUNT()).eq(200n);expect(await l.curveFeeBpsForIndex(200)).eq(0);expect(await l.curveFeeBpsForIndex(201)).eq(25);expect(await l.curveFeeBpsForIndex(5999)).eq(25);
+  expect(await l.PROMO_COUNT()).eq(50n);expect(await l.curveFeeBpsForIndex(200)).eq(0);expect(await l.curveFeeBpsForIndex(201)).eq(25);expect(await l.curveFeeBpsForIndex(5999)).eq(25);
   expect(await l.migrationFeeUsdE8ForIndex(200)).eq(150000000n);expect(await l.migrationFeeUsdE8ForIndex(201)).eq(200000000n);
   const v=await l.minimumDevBuyWei(),promo=await l.minimumPromoDevBuyWei();expect(v).eq(E("0.005"));expect(promo).eq(E("0.0125"));await expect(l.connect(bob).createToken("Underpaid","LOW",E("1000000000"),0,0,0,{value:promo-1n})).revertedWith("PROMO_DEV_BUY");await l.connect(alice).createToken("One","ONE",E("1000000000"),0,0,0,{value:promo});await l.connect(alice).createToken("Two","TWO",E("1000000000"),0,0,0,{value:promo});
   await expect(l.connect(alice).createToken("Three","THR",E("1000000"),0,0,0,{value:v})).revertedWith("FREE_LIMIT");
