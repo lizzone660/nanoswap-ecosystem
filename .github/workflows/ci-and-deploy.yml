@@ -107,7 +107,16 @@ jobs:
               NODE_PID=""
               continue
             fi
-            if [ "$fork_status" -ne 0 ]; then exit "$fork_status"; fi
+            if [ "$fork_status" -ne 0 ]; then
+              if grep -Eiq '(429|rate.?limit|too many requests|ETIMEDOUT|ECONNRESET|ECONNREFUSED|socket hang up|fetch failed|gateway timeout|upstream request timeout|HTTP 5[0-9][0-9])' /tmp/nanoswap-bsc-fork.log; then
+                echo "BSC fork RPC rate-limit/transport failure; trying the next endpoint."
+                kill "$NODE_PID" 2>/dev/null || true
+                wait "$NODE_PID" 2>/dev/null || true
+                NODE_PID=""
+                continue
+              fi
+              exit "$fork_status"
+            fi
             node scripts/exportMainnetEnv.js --input=packages/contracts/deployments/unified-deployment-manifest.json
             node scripts/verifyFrontendIntegration.js
             success=1
