@@ -53,7 +53,7 @@ contract NanoCurveToken is ERC20 {
  }
  function _routeTax(address from,address to,address pair,uint256 protocolTax,uint256 creatorTax) private {
   uint256 total=protocolTax+creatorTax;if(total==0)return;
-  bool protocolOnly=activeDexPairCount>=3&&pair==primaryDexPair;
+  bool protocolOnly=pair==primaryDexPair&&(activeDexPairCount==1||activeDexPairCount>=3);
   uint256 creatorPart=protocolOnly?0:total/2;uint256 treasuryPart=total-creatorPart;
   if(treasuryPart>0){
    super._update(from,treasury,treasuryPart);

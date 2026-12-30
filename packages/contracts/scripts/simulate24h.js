@@ -56,8 +56,12 @@ async function main() {
   console.log("NanoMMVault simulation keeper:", botKeeperAddress);
   const usdt = await at("MockERC20", d.external.usdt);
   const usdtTreasuryBefore = await usdt.balanceOf(d.treasury);
-  const startTimestamp = (await ethers.provider.getBlock("latest")).timestamp;
-  const startBlock = await ethers.provider.getBlockNumber();
+  let startTimestamp = (await ethers.provider.getBlock("latest")).timestamp;
+  let startBlock = await ethers.provider.getBlockNumber();
+  const lifecycleStartBlock = startBlock;
+  const deadAddress = "0x000000000000000000000000000000000000dEaD";
+  const nanoSupplyAtStart = await nano.totalSupply();
+  const nanoDeadAtStart = await nano.balanceOf(deadAddress);
   const adminWallet = d.external.adminProfitWallet || d.deployer;
   const adminWbnbBefore = await wbnb.balanceOf(adminWallet);
   const mmWbnbBefore = await wbnb.balanceOf(await mmVault.getAddress());
@@ -71,23 +75,40 @@ async function main() {
   const canonicalInput = target + target / 99n; // exact inverse of fee=floor(gross*1%)
   await (await migration.connect(users[1]).buy(0, { value: canonicalInput })).wait();
   if (!(await migration.graduated())) throw new Error("Canonical NanoToken did not graduate.");
+  const canonicalGraduationPriceBnbE18 = await migration.referencePrice();
+  const nanoDeadAfterGraduation = await nano.balanceOf(deadAddress);
   console.log("Canonical NanoToken graduated at", ethers.formatEther(target), "BNB net reserve.");
 
   // Multi-DEX WBNB/NANO swaps on all three canonical venues.
   await (await wbnb.deposit({ value: E("3") })).wait();
   for (let i = 1; i < users.length; i++) await (await wbnb.transfer(await users[i].getAddress(), E("0.12"))).wait();
   const venues = [["NanoSwap", d.routers.nano], ["PancakeSwap", d.routers.pancakeswap], ["Biswap", d.routers.biswap]];
+  const nanoTreasuryBeforeTrades = await nano.balanceOf(d.treasury);
+  let canonicalSwapTransactions = 0;
   for (const [label, routerAddress] of venues) {
     const router = await at("NanoDexRouter", routerAddress);
     for (let i = 1; i < users.length; i++) {
-      await (await wbnb.connect(users[i]).approve(routerAddress, E("0.12"))).wait();
-      await (await router.connect(users[i]).swapExactTokensForTokens(
-        E("0.005"), 1, [d.external.wbnb, d.nano], await users[i].getAddress(), await deadline()
-      )).wait();
+      for (let cycle = 0; cycle < 3; cycle++) {
+        const user = users[i];
+        const before = await nano.balanceOf(await user.getAddress());
+        await (await wbnb.connect(user).approve(routerAddress, E("0.005"))).wait();
+        await (await router.connect(user).swapExactTokensForTokens(
+          E("0.005"), 1, [d.external.wbnb, d.nano], await user.getAddress(), await deadline()
+        )).wait();
+        const bought = (await nano.balanceOf(await user.getAddress())) - before;
+        if (bought <= 0n) throw new Error("Canonical NANO buy returned no tokens on " + label);
+        await (await nano.connect(user).approve(routerAddress, bought)).wait();
+        await (await router.connect(user).swapExactTokensForTokensSupportingFeeOnTransferTokens(
+          bought, 1, [d.nano, d.external.wbnb], await user.getAddress(), await deadline()
+        )).wait();
+        canonicalSwapTransactions += 2;
+      }
     }
-    console.log(label + ": 19 swaps completed.");
+    console.log(label + ": 57 taxed buy/sell round trips completed.");
     await advance(300);
   }
+  const nanoTreasuryAfterTrades = await nano.balanceOf(d.treasury);
+  let canonicalNANOProtocolTax = nanoTreasuryAfterTrades - nanoTreasuryBeforeTrades;
 
   // The protocol allows two promo launches per creator. Use 25 creator identities,
   // while all launch transactions are signed by the same 20 Hardhat accounts.
@@ -102,8 +123,9 @@ async function main() {
     const creator = promo ? promoCreators[Math.floor((index - 1) / 2)] : await signer.getAddress();
     const value = promo ? promoMin : paidMin;
     if (!promo) paidCurveFees += value * 25n / 10000n;
-    const tx = await launchpad.connect(signer).createTokenFor(
-      creator, "NanoSim " + index, "NS" + index, E("1000000000"), 0, 0, 0,
+    const selectedDexMask = index <= 70 ? 1 : (index <= 140 ? 3 : 7);
+    const tx = await launchpad.connect(signer).createTokenForWithDexMask(
+      creator, "NanoSim " + index, "NS" + index, E("1000000000"), 100, 100, 0, selectedDexMask,
       { value }
     );
     const receipt = await tx.wait();
@@ -111,11 +133,8 @@ async function main() {
       try { return launchpad.interface.parseLog(log); } catch { return null; }
     }).find((x) => x && x.name === "CurveCreated");
     if (!event) throw new Error("Missing CurveCreated event for launch " + index);
-    launched.push({ index, promo, token: event.args.token, curve: event.args.curve });
-    if (index % 10 === 0) {
-      await advance(3600);
-      console.log("Launched " + index + "/200 tokens.");
-    }
+    launched.push({ index, promo, token: event.args.token, curve: event.args.curve, selectedDexMask });
+    if (index % 10 === 0) console.log("Launched " + index + "/200 tokens; DEX mask " + selectedDexMask + ".");
   }
 
   const dashboardPublicDir = path.join(root, "apps/admin-dashboard/public");
@@ -124,24 +143,54 @@ async function main() {
   fs.writeFileSync(dashboardManifestPath, JSON.stringify({ ...d, curveAddresses: launched.map((item) => item.curve) }, null, 2) + "\n");
   console.log("Wrote dashboard deployment manifest:", dashboardManifestPath);
 
-  // Graduate each paid curve so its 25-bps fee and $50 migration fee are actually collected.
+  // Graduate every public token; promo launches retain 0% curve fee and all launches pay $50 migration fee.
   let paidMigrationFees = 0n;
-  for (const item of launched.filter((x) => !x.promo)) {
+  const publicTokenPairs = [];
+  const adapterAddresses = [d.adapters.nano, d.adapters.pancakeswap, d.adapters.biswap];
+  const routerAddresses = [d.routers.nano, d.routers.pancakeswap, d.routers.biswap];
+  let launchpadSniperBuys = 0;
+  for (const item of launched) {
     const curve = await at("NanoBondingCurve", item.curve);
-    const bps = await curve.curveFeeBps();
+    const sniper = users[(item.index % (users.length - 1)) + 1];
+    const sniperReceipt = await (await curve.connect(sniper).buyFor(await sniper.getAddress(), 0, { value: E("0.00001") })).wait();
+    if (!sniperReceipt || sniperReceipt.status !== 1) throw new Error("Launchpad sniper buy failed for token " + item.index);
+    launchpadSniperBuys++;
+    const expectedBps = item.promo ? 0n : 25n;
     const migrationFee = await curve.migrationFeeWei();
-    if (bps !== 25n || migrationFee !== E("0.025")) {
-      throw new Error("Unexpected paid launch fee configuration at index " + item.index + ": curveFeeBps=" + bps + ", migrationFeeWei=" + migrationFee);
+    if (await curve.curveFeeBps() !== expectedBps || migrationFee !== E("0.025")) {
+      throw new Error("Unexpected launch fee configuration at index " + item.index);
     }
     const requiredNet = E("24") - await curve.reserveWei();
-    const feeBps = BigInt(bps);
-    const gross = requiredNet + (requiredNet * feeBps) / (10000n - feeBps);
-    paidCurveFees += gross * bps / 10000n;
-    paidMigrationFees += migrationFee;
-    await (await curve.connect(users[(item.index - 1) % users.length]).buyFor(d.treasury, 0, { value: gross })).wait(); // treasury is wallet-exempt for controlled graduation-fill inventory
-    if (!(await curve.graduated())) throw new Error("Paid curve failed to graduate at index " + item.index);
-    if (item.index % 10 === 0) await advance(120);
+    const gross = ceilDiv(requiredNet * 10000n, 10000n - expectedBps);
+    const receipt = await (await curve.connect(users[(item.index - 1) % users.length]).buyFor(d.treasury, 0, { value: gross })).wait();
+    if (!(await curve.graduated())) throw new Error("Curve failed to graduate at index " + item.index);
+    for (const log of receipt.logs) {
+      try { const parsed = curve.interface.parseLog(log); if (parsed && parsed.name === "Bought") paidCurveFees += parsed.args.fee; } catch {}
+    }
+    const gradEvents = await curve.queryFilter(curve.filters.Graduated(), receipt.blockNumber, receipt.blockNumber);
+    if (gradEvents.length !== 1) throw new Error("Missing exact Graduated receipt event for token " + item.index);
+    paidMigrationFees += gradEvents[0].args.feeWei;
+    const selected = [];
+    for (let dex = 0; dex < 3; dex++) if ((item.selectedDexMask & (1 << dex)) !== 0) {
+      const adapter = await ethers.getContractAt(["function pairForToken(address) view returns(address)"], adapterAddresses[dex]);
+      const pair = await adapter.pairForToken(item.token);
+      if (pair === ethers.ZeroAddress) throw new Error("Missing graduated pair for token " + item.index + " DEX " + dex);
+      selected.push({ dex, pair, router: routerAddresses[dex] });
+    }
+    if (selected.length !== (item.selectedDexMask === 1 ? 1 : (item.selectedDexMask === 3 ? 2 : 3))) throw new Error("DEX cohort mismatch " + item.index);
+    publicTokenPairs.push(...selected.map((x) => ({ ...x, item, wave: item.index <= 70 ? "Asia" : (item.index <= 140 ? "Europe-MENA" : "Americas") })));
   }
+  if (publicTokenPairs.length !== 390) throw new Error("Expected 390 graduated public-token DEX pairs, got " + publicTokenPairs.length);
+  const cohortCounts = { oneDex: launched.filter(x => x.selectedDexMask === 1).length, twoDex: launched.filter(x => x.selectedDexMask === 3).length, threeDex: launched.filter(x => x.selectedDexMask === 7).length };
+  if (cohortCounts.oneDex !== 70 || cohortCounts.twoDex !== 70 || cohortCounts.threeDex !== 60) throw new Error("70/70/60 launch cohort mismatch");
+  paidCurveFees = 0n;
+  for (const item of launched) {
+    const curve = await at("NanoBondingCurve", item.curve);
+    const buys = await curve.queryFilter(curve.filters.Bought(), lifecycleStartBlock, "latest");
+    for (const event of buys) paidCurveFees += event.args.fee;
+  }
+
+
 
   // Exercise DeFi, SocialFi and Commerce fee inflows using locally minted USDT.
   const decimals = Number(await usdt.decimals());
@@ -334,7 +383,7 @@ async function main() {
   // WBNB-denominated V3 fees are already credited by each fee-producing module.
   console.log("V3 singleton swaps:", v3SwapCount, "; flash loans: 1; perp opens: 1; TWAP slices: 3; ALM deposits: 1; predictions settled: 1; Dutch auctions filled: 1.");
   console.log("V3 WBNB ledger credits: developer", ethers.formatEther((await treasury.devAccruedWbnb())-v3DevBefore), "WBNB; ecosystem", ethers.formatEther((await treasury.ecosystemAccruedWbnb())-v3EcoBefore), "WBNB.");
-  const v3FeeWbnb = ((await treasury.devAccruedWbnb()) - v3DevBefore) + ((await treasury.ecosystemAccruedWbnb()) - v3EcoBefore);
+  let v3FeeWbnb = ((await treasury.devAccruedWbnb()) - v3DevBefore) + ((await treasury.ecosystemAccruedWbnb()) - v3EcoBefore);
 
   // Explicitly cross the $250 ecosystem threshold and $10k developer threshold.
   await (await users[0].sendTransaction({ to: d.treasury, value: E("0.5") })).wait();
@@ -349,7 +398,7 @@ async function main() {
   // Isolated NanoMMVault bot heartbeats for canonical NANO and two graduated public tokens.
   const botTokens = [
     { label: "Canonical $NANO", token: d.nano },
-    ...launched.filter((item) => !item.promo && item.index <= 53).slice(0, 2).map((item) => ({ label: "Public token #" + item.index, token: item.token })),
+    ...launched.filter((item) => item.selectedDexMask === 7).slice(0, 2).map((item) => ({ label: "Public token #" + item.index, token: item.token })),
   ];
   const botMetrics = [];
   let botIndex = 0;
@@ -391,6 +440,98 @@ async function main() {
   console.log("NanoMMVault isolated token heartbeats:", botMetrics.length, "tokens");
   for (const m of botMetrics) console.log("MMVAULT_TOKEN", m.label, m.mode, m.token, "WBNB reserve", ethers.formatEther(m.wbnbReserve), "asset reserve", ethers.formatEther(m.assetReserve), "realized P/L WBNB", ethers.formatEther(m.pnl));
 
+  // Three regional waves. Each DEX pair receives a real taxed buy and sell; 30% extra pairs execute a second round trip.
+  startTimestamp = (await ethers.provider.getBlock("latest")).timestamp;
+  startBlock = await ethers.provider.getBlockNumber();
+  const nanoDeadAtWaveStart = await nano.balanceOf(deadAddress);
+  const nanoTreasuryBeforeWave = await nano.balanceOf(d.treasury);
+  const publicTokenTaxBefore = new Map();
+  const dead = "0x000000000000000000000000000000000000dEaD";
+  for (const item of launched) { const token = await at("NanoCurveToken", item.token); publicTokenTaxBefore.set(item.token.toLowerCase(), { treasury: await token.balanceOf(d.treasury), dead: await token.balanceOf(dead) }); }
+  const waveMetrics = [];
+  for (const wave of ["Asia", "Europe-MENA", "Americas"]) {
+    const wavePairs = publicTokenPairs.filter(x => x.wave === wave);
+    const waveStart = await ethers.provider.getBlockNumber();
+    let baseTx = 0; let boostTx = 0;
+    const baseTxHashes = []; const boostTxHashes = []; const nanoTxHashes = [];
+    for (let i = 0; i < wavePairs.length; i++) {
+      const pairInfo = wavePairs[i]; const item = pairInfo.item;
+      const user = users[(item.index + pairInfo.dex) % (users.length - 1) + 1];
+      const token = await at("NanoCurveToken", item.token);
+      const router = await at("NanoDexRouter", pairInfo.router);
+      const trader = await user.getAddress();
+      const amountIn = E("0.00005");
+      const before = await token.balanceOf(trader);
+      await (await wbnb.connect(user).approve(pairInfo.router, amountIn)).wait();
+      const baseBuyReceipt = await (await router.connect(user).swapExactTokensForTokens(amountIn, 1, [d.external.wbnb, item.token], trader, await deadline())).wait();
+      baseTxHashes.push(baseBuyReceipt.hash);
+      const bought = (await token.balanceOf(trader)) - before;
+      if (bought <= 0n) throw new Error("Taxed buy failed for public token " + item.index);
+      await (await token.connect(user).approve(pairInfo.router, bought)).wait();
+      const baseSellReceipt = await (await router.connect(user).swapExactTokensForTokensSupportingFeeOnTransferTokens(bought, 1, [item.token, d.external.wbnb], trader, await deadline())).wait();
+      baseTxHashes.push(baseSellReceipt.hash);
+      baseTx += 2;
+      if (i % 10 < 3) {
+        const boostBefore = await token.balanceOf(trader);
+        await (await wbnb.connect(user).approve(pairInfo.router, amountIn)).wait();
+        const boostBuyReceipt = await (await router.connect(user).swapExactTokensForTokens(amountIn, 1, [d.external.wbnb, item.token], trader, await deadline())).wait();
+        boostTxHashes.push(boostBuyReceipt.hash);
+        const boostBought = (await token.balanceOf(trader)) - boostBefore;
+        await (await token.connect(user).approve(pairInfo.router, boostBought)).wait();
+        const boostSellReceipt = await (await router.connect(user).swapExactTokensForTokensSupportingFeeOnTransferTokens(boostBought, 1, [item.token, d.external.wbnb], trader, await deadline())).wait();
+        boostTxHashes.push(boostSellReceipt.hash);
+        boostTx += 2;
+      }
+    }
+    // Canonical NANO also trades on all three venues during every regional wave.
+    let nanoWaveTx = 0;
+    for (const [dexLabel, routerAddress] of venues) {
+      const router = await at("NanoDexRouter", routerAddress);
+      for (let u = 1; u <= 10; u++) {
+        const user = users[u]; const trader = await user.getAddress(); const before = await nano.balanceOf(trader);
+        await (await wbnb.connect(user).approve(routerAddress, E("0.001"))).wait();
+        const nanoBuyReceipt = await (await router.connect(user).swapExactTokensForTokens(E("0.001"), 1, [d.external.wbnb, d.nano], trader, await deadline())).wait();
+        nanoTxHashes.push(nanoBuyReceipt.hash);
+        const bought = (await nano.balanceOf(trader)) - before;
+        await (await nano.connect(user).approve(routerAddress, bought)).wait();
+        const nanoSellReceipt = await (await router.connect(user).swapExactTokensForTokensSupportingFeeOnTransferTokens(bought, 1, [d.nano, d.external.wbnb], trader, await deadline())).wait();
+        nanoTxHashes.push(nanoSellReceipt.hash);
+        nanoWaveTx += 2;
+      }
+    }
+    // Concurrent V2 MEV/SocialFi/Commerce and V3 singleton swaps in each regional wave.
+    let v2WaveTx = 0; let v3WaveTx = 0;
+    const waveUser = users[7];
+    await (await usdt.connect(waveUser).approve(await defi.getAddress(), usd(10))).wait();
+    await (await defi.connect(waveUser).submitMevBid(await users[0].getAddress(), usd(10))).wait(); v2WaveTx++;
+    await (await usdt.connect(waveUser).approve(await social.getAddress(), usd(20))).wait();
+    await (await social.connect(waveUser).createSocialLaunch(ethers.id("regional-social-" + wave))).wait(); v2WaveTx++;
+    await (await usdt.connect(waveUser).approve(await commerce.getAddress(), usd(10))).wait();
+    await (await commerce.connect(waveUser).mintReputationSbt()).wait(); v2WaveTx++;
+    const waveV3User = users[8];
+    await (await wbnb.connect(waveV3User).approve(await v3Pool.getAddress(), E("0.002"))).wait();
+    await (await v3Pool.connect(waveV3User).swapExactInput(v3PoolId, true, E("0.001"), 1, await waveV3User.getAddress())).wait(); v3WaveTx++;
+    await (await usdt.connect(waveV3User).approve(await v3Pool.getAddress(), usd(2))).wait();
+    await (await v3Pool.connect(waveV3User).swapExactInput(v3PoolId, false, usd(1), 1, await waveV3User.getAddress())).wait(); v3WaveTx++;
+    // Ecosystem buyback execution: fund and settle a V3 NANO buyback auction during this wave.
+    const buybackUser = users[9];
+    await (await nano.connect(admin).transfer(await buybackUser.getAddress(), E("1"))).wait();
+    await (await nano.connect(buybackUser).approve(await v3Yield.getAddress(), E("1"))).wait();
+    const waveBuybackDeadline = BigInt((await ethers.provider.getBlock("latest")).timestamp + 300);
+    const waveBuybackId = await v3Yield.connect(buybackUser).createBuybackAuction.staticCall(d.nano, E("1"), waveBuybackDeadline);
+    await (await v3Yield.connect(buybackUser).createBuybackAuction(d.nano, E("1"), waveBuybackDeadline)).wait();
+    await (await wbnb.connect(admin).approve(await v3Yield.getAddress(), E("0.005"))).wait();
+    await (await v3Yield.fundBuybackAuction(waveBuybackId, E("0.005"))).wait();
+    await advance(301);
+    await (await v3Yield.connect(users[10]).settleBuybackAuction(waveBuybackId)).wait();
+    const waveEnd = await ethers.provider.getBlockNumber();
+    waveMetrics.push({ name: wave, pairs: wavePairs.length, baseTx, boostTx, nanoTx: nanoWaveTx, v2Tx: v2WaveTx, v3Tx: v3WaveTx, buybackTx: 4, baseTxHashes, boostTxHashes, nanoTxHashes, startBlock: waveStart, endBlock: waveEnd });
+    console.log("GLOBAL_WAVE", wave, "pairs", wavePairs.length, "base tx", baseTx, "post-liquidity +30% tx", boostTx);
+    await advance(8 * 3600 - 301);
+  }
+
+
+  v3FeeWbnb = ((await treasury.devAccruedWbnb()) - v3DevBefore) + ((await treasury.ecosystemAccruedWbnb()) - v3EcoBefore);
   const v2UsdtFees = (await usdt.balanceOf(d.treasury)) - usdtTreasuryBefore;
   const elapsed = (await ethers.provider.getBlock("latest")).timestamp - startTimestamp;
   if (elapsed < 86400) await advance(86400 - elapsed);
@@ -422,6 +563,116 @@ async function main() {
       }
     }
   }
+  // Receipt-derived baseline vs. post-liquidity +30% volume, split by regional wave.
+  const baseHashSet = new Set(waveMetrics.flatMap(x => x.baseTxHashes));
+  const boostHashSet = new Set(waveMetrics.flatMap(x => x.boostTxHashes));
+  const nanoHashSet = new Set(waveMetrics.flatMap(x => x.nanoTxHashes));
+  let baselinePublicWbnbVolume = 0n; let boostPublicWbnbVolume = 0n; let waveNanoWbnbVolume = 0n;
+  const waveVolumeRows = [];
+  for (const wm of waveMetrics) {
+    let volume = 0n; let swaps = 0;
+    for (const routerAddress of [d.routers.nano, d.routers.pancakeswap, d.routers.biswap]) {
+      const router = await at("NanoDexRouter", routerAddress);
+      const factory = await at("NanoDexFactory", await router.factory());
+      for (let i = 0; i < Number(await factory.allPairsLength()); i++) {
+        const pair = await at("NanoDexPair", await factory.allPairs(i));
+        const t0 = (await pair.token0()).toLowerCase(); const t1 = (await pair.token1()).toLowerCase();
+        if (t0 !== wbnbAddress && t1 !== wbnbAddress) continue;
+        const events = await pair.queryFilter(pair.filters.Swap(), wm.startBlock, wm.endBlock);
+        for (const event of events) {
+          const amount = event.args.input.toLowerCase() === wbnbAddress ? event.args.amountIn : event.args.amountOut;
+          volume += amount; swaps++;
+          const hash = event.transactionHash;
+          if (baseHashSet.has(hash)) baselinePublicWbnbVolume += amount;
+          else if (boostHashSet.has(hash)) boostPublicWbnbVolume += amount;
+          else if (nanoHashSet.has(hash)) waveNanoWbnbVolume += amount;
+        }
+      }
+    }
+    const v3WaveEvents = await v3Pool.queryFilter(v3Pool.filters.Swap(), wm.startBlock, wm.endBlock);
+    let v3WaveVolume = 0n;
+    for (const event of v3WaveEvents) v3WaveVolume += event.args.wbnbForToken ? event.args.amountIn : event.args.amountOut;
+    waveVolumeRows.push({ name: wm.name, volume, swaps, v3Volume: v3WaveVolume, v3Swaps: v3WaveEvents.length, baseTx: wm.baseTx, boostTx: wm.boostTx, nanoTx: wm.nanoTx });
+  }
+  const v3WaveWbnbVolume = waveVolumeRows.reduce((sum, row) => sum + row.v3Volume, 0n);
+  const v3WaveSwapCount = waveVolumeRows.reduce((sum, row) => sum + row.v3Swaps, 0);
+  const v2WaveTransactionCount = waveMetrics.reduce((sum, row) => sum + row.v2Tx, 0);
+  const v3WaveTransactionCount = waveMetrics.reduce((sum, row) => sum + row.v3Tx, 0);
+  const buybackWaveTransactionCount = waveMetrics.reduce((sum, row) => sum + row.buybackTx, 0);
+  const totalWaveTransactions = wbnbPairSwapCount + v3WaveSwapCount + v2WaveTransactionCount + buybackWaveTransactionCount;
+  const publicBoostBps = baselinePublicWbnbVolume > 0n ? boostPublicWbnbVolume * 10000n / baselinePublicWbnbVolume : 0n;
+  if (publicBoostBps < 2900n || publicBoostBps > 3100n) throw new Error("Measured public-token post-injection volume uplift outside 30% tolerance: " + publicBoostBps);
+
+  // Reconcile every TradingTaxCollected event against the actual token balance credited to the splitter.
+  const publicDexTax = [0,1,2].map(() => ({ protocol: 0n, creator: 0n, gross: 0n, treasury: 0n, events: 0 }));
+  const publicPairMeta = new Map(publicTokenPairs.map(x => [x.pair.toLowerCase(), x]));
+  let publicTokenBurns = 0n; let publicTreasuryTaxTotal = 0n; let publicGrossTaxTotal = 0n;
+  let publicTaxEventCount = 0;
+  for (const item of launched) {
+    const token = await at("NanoCurveToken", item.token);
+    const before = publicTokenTaxBefore.get(item.token.toLowerCase());
+    const events = await token.queryFilter(token.filters.TradingTaxCollected(), startBlock, "latest");
+    let expectedTreasuryCredit = 0n;
+    for (const event of events) {
+      const pairMeta = publicPairMeta.get(event.args.pair.toLowerCase());
+      if (!pairMeta) throw new Error("Tax event references an unregistered DEX pair for token " + item.index);
+      const dex = pairMeta.dex; const protocol = event.args.protocolTax; const creatorTax = event.args.creatorTax;
+      const gross = protocol + creatorTax;
+      const dexCount = item.selectedDexMask === 1 ? 1 : (item.selectedDexMask === 3 ? 2 : 3);
+      const primaryFullTier = pairMeta.dex === 0 && (dexCount === 1 || dexCount === 3);
+      const treasuryShare = primaryFullTier ? gross : gross - gross / 2n;
+      publicDexTax[dex].protocol += protocol; publicDexTax[dex].creator += creatorTax;
+      publicDexTax[dex].gross += gross; publicDexTax[dex].treasury += treasuryShare; publicDexTax[dex].events++;
+      expectedTreasuryCredit += treasuryShare; publicGrossTaxTotal += gross; publicTreasuryTaxTotal += treasuryShare; publicTaxEventCount++;
+    }
+    const actualTreasuryCredit = (await token.balanceOf(d.treasury)) - before.treasury;
+    if (actualTreasuryCredit !== expectedTreasuryCredit) throw new Error("Tax event/treasury balance mismatch for token " + item.index + ": " + actualTreasuryCredit + " vs " + expectedTreasuryCredit);
+    publicTokenBurns += (await token.balanceOf(dead)) - before.dead;
+  }
+  canonicalNANOProtocolTax = (await nano.balanceOf(d.treasury)) - nanoTreasuryBeforeWave;
+  const nanoVaultBurnEvents = await nano.queryFilter(nano.filters.VaultBurned(), startBlock, "latest");
+  const nanoVaultBurned = nanoVaultBurnEvents.reduce((sum, event) => sum + event.args.amount, 0n);
+  const nanoDeadAtClose = await nano.balanceOf(deadAddress);
+  const nanoDeadIncrease = nanoDeadAtClose - nanoDeadAtWaveStart;
+  const nanoGraduationDeadBurn = nanoDeadAfterGraduation - nanoDeadAtStart;
+  const nanoTotalRemovedFromCirculation = nanoDeadIncrease + nanoVaultBurned;
+  const nanoSupplyAtClose = await nano.totalSupply();
+  const nanoCirculatingAtClose = nanoSupplyAtClose - nanoDeadAtClose;
+  const nanoRouter = await at("NanoDexRouter", d.routers.nano);
+  const nanoFactory = await at("NanoDexFactory", await nanoRouter.factory());
+  const nanoPairAddress = await nanoFactory.getPair(d.nano, d.external.wbnb);
+  const nanoPair = await at("NanoDexPair", nanoPairAddress);
+  const [r0, r1] = await nanoPair.getReserves();
+  const nanoReserve = (await nanoPair.token0()).toLowerCase() === d.nano.toLowerCase() ? r0 : r1;
+  const wbnbReserve = (await nanoPair.token0()).toLowerCase() === d.external.wbnb.toLowerCase() ? r0 : r1;
+  const nanoClosePriceBnbE18 = wbnbReserve * E("1") / nanoReserve;
+  const nanoStartPriceBnbE18 = E("1") * E("1") / E("1500000000");
+  const nanoStartPriceUsdE18 = nanoStartPriceBnbE18 * oraclePriceE18 / E("1");
+  const nanoGraduationPriceUsdE18 = canonicalGraduationPriceBnbE18 * oraclePriceE18 / E("1");
+  const nanoClosePriceUsdE18 = nanoClosePriceBnbE18 * oraclePriceE18 / E("1");
+  const nanoStartToCloseBps = nanoClosePriceBnbE18 * 10000n / nanoStartPriceBnbE18 - 10000n;
+  const nanoGraduationToCloseBps = nanoClosePriceBnbE18 * 10000n / canonicalGraduationPriceBnbE18 - 10000n;
+  const publicTaxByCohort = { oneDex: 0n, twoDex: 0n, threeDex: 0n };
+  for (const item of launched) {
+    const dexCount = item.selectedDexMask === 1 ? 1 : (item.selectedDexMask === 3 ? 2 : 3);
+    const token = await at("NanoCurveToken", item.token);
+    const events = await token.queryFilter(token.filters.TradingTaxCollected(), startBlock, "latest");
+    let amount = 0n; for (const event of events) { const pairMeta = publicPairMeta.get(event.args.pair.toLowerCase()); const total = event.args.protocolTax + event.args.creatorTax; amount += (pairMeta.dex === 0 && (dexCount === 1 || dexCount === 3)) ? total : total - total / 2n; }
+    publicTaxByCohort[dexCount === 1 ? "oneDex" : (dexCount === 2 ? "twoDex" : "threeDex")] += amount;
+  }
+  const projectFundEvents = await migration.queryFilter(migration.filters.ProjectManagementFunded(), lifecycleStartBlock, "latest");
+  const canonicalProjectPayoutBnb = projectFundEvents.reduce((sum, event) => sum + event.args.bnbAmount, 0n);
+  const canonicalProjectPayoutUsdE8 = projectFundEvents.reduce((sum, event) => sum + event.args.usdValue, 0n);
+  if (canonicalProjectPayoutUsdE8 !== 35_000n * 10n ** 18n) throw new Error("Canonical $35k graduation developer payout event missing or incorrect");
+  const waveBaseTxTotal = waveMetrics.reduce((sum, x) => sum + x.baseTx, 0);
+  const waveBoostTxTotal = waveMetrics.reduce((sum, x) => sum + x.boostTx, 0);
+  const waveNanoTxTotal = waveMetrics.reduce((sum, x) => sum + x.nanoTx, 0);
+  const publicTaxInternal = publicDexTax[0].treasury;
+  const publicTaxExternal = publicDexTax[1].treasury + publicDexTax[2].treasury;
+  const publicTaxProtocol = publicDexTax.reduce((sum, x) => sum + x.protocol, 0n);
+  const publicTaxCreator = publicDexTax.reduce((sum, x) => sum + x.creator, 0n);
+  const publicTaxActualTreasury = publicDexTax.reduce((sum, x) => sum + x.treasury, 0n);
+  if (publicTaxActualTreasury !== publicTreasuryTaxTotal) throw new Error("Public-token tax aggregate mismatch");
   const sweepAllocations = [0n,0n,0n,0n];
   for (const event of sweepEvents) for (let i=0;i<4;i++) sweepAllocations[i] += event.args.allocations[i];
   const autoDevUsd = autoDevTotal * oraclePriceE18 / E("1");
@@ -430,8 +681,8 @@ async function main() {
   console.log("Total WBNB-denominated V1 pair volume:", ethers.formatEther(totalWbnbVolume), "WBNB; swaps:", wbnbPairSwapCount);
   console.log("V1 WBNB pair fees:", ethers.formatEther(v1FeesWbnb), "WBNB");
   console.log("Public launches:", (await launchpad.totalCreated()).toString(), "(50 promo / 150 paid)");
-  console.log("Paid curve fees (estimated from executed inputs):", ethers.formatEther(paidCurveFees), "BNB");
-  console.log("Paid migration fees:", ethers.formatEther(paidMigrationFees), "BNB ($7,500 at local $2,000/BNB oracle)");
+  console.log("All public curve fees (Bought receipt events):", ethers.formatEther(paidCurveFees), "BNB");
+  console.log("All public migration fees (Graduated receipt events):", ethers.formatEther(paidMigrationFees), "BNB ($7,500 at local $2,000/BNB oracle)");
   const canonicalDeveloperBnb = E("35000") * E("1") / oraclePriceE18;
   console.log("Canonical $NANO: $136k target / $35k dev (" + ethers.formatEther(canonicalDeveloperBnb) + " BNB) / $101k price-neutral tri-DEX LP (" + ethers.formatEther(target - canonicalDeveloperBnb) + " BNB)");
   console.log("Automatic developer payouts:", autoDev.length, "events;", ethers.formatEther(autoDevTotal), "WBNB total; USD:", ethers.formatEther(autoDevUsd));
@@ -444,6 +695,26 @@ async function main() {
   console.log("Treasury WBNB balance delta:", ethers.formatEther(treasuryDelta));
   console.log("V2 USDT fee inflows:", ethers.formatUnits(v2UsdtFees, decimals), "USDT (DeFi MEV, SocialFi launches, Commerce SBTs).");
   console.log("V3 WBNB fee ledger total:", ethers.formatEther(v3FeeWbnb), "WBNB.");
+  console.log("Launchpad sniper bot buys:", launchpadSniperBuys, "; DEX cohorts [1 / 2 / 3 DEX]:", cohortCounts.oneDex, "/", cohortCounts.twoDex, "/", cohortCounts.threeDex, "; graduated DEX pairs:", publicTokenPairs.length);
+  console.log("Public-token taxed swap receipts: events", publicTaxEventCount, "; protocol tax", ethers.formatEther(publicTaxProtocol), "; creator tax", ethers.formatEther(publicTaxCreator), "; gross tax", ethers.formatEther(publicGrossTaxTotal), "tokens.");
+  console.log("Public-token tax routed to NanoTreasurySplitter: NanoSwap/internal", ethers.formatEther(publicTaxInternal), "; PancakeSwap + Biswap/external", ethers.formatEther(publicTaxExternal), "; total", ethers.formatEther(publicTaxActualTreasury), "tokens.");
+  console.log("Public-token treasury tax by DEX [NanoSwap, PancakeSwap, Biswap]:", ...publicDexTax.map(x => ethers.formatEther(x.treasury)));
+  console.log("Public-token treasury tax by cohort [1 DEX, 2 DEX, 3 DEX]:", ethers.formatEther(publicTaxByCohort.oneDex), ethers.formatEther(publicTaxByCohort.twoDex), ethers.formatEther(publicTaxByCohort.threeDex));
+  console.log("Public tokens permanently sent to dead address during 24h:", ethers.formatEther(publicTokenBurns), "(graduation dust is excluded by pre-wave baseline).");
+  console.log("Canonical NANO 24h DEX tax routed to treasury:", ethers.formatEther(canonicalNANOProtocolTax), "NANO; pre-wave setup tax", ethers.formatEther(nanoTreasuryAfterTrades - nanoTreasuryBeforeTrades), "NANO; canonical taxed swap transactions:", waveNanoTxTotal, "in 24h window (", canonicalSwapTransactions, "pre-wave).");
+  console.log("NANO graduation dead-address burn:", ethers.formatEther(nanoGraduationDeadBurn), "NANO; 24h VaultBurned receipts:", nanoVaultBurnEvents.length, "/", ethers.formatEther(nanoVaultBurned), "NANO; 24h buyback/dead-address increase", ethers.formatEther(nanoDeadIncrease), "NANO; total 24h removed from circulation", ethers.formatEther(nanoTotalRemovedFromCirculation), "NANO.");
+  console.log("NANO supply start / close:", ethers.formatEther(nanoSupplyAtStart), "/", ethers.formatEther(nanoSupplyAtClose), "; circulating close:", ethers.formatEther(nanoCirculatingAtClose), "NANO.");
+  console.log("NANO price USD: curve start", ethers.formatUnits(nanoStartPriceUsdE18, 18), "; graduation", ethers.formatUnits(nanoGraduationPriceUsdE18, 18), "; 24h close", ethers.formatUnits(nanoClosePriceUsdE18, 18), "; start-to-close gain", ethers.formatUnits(nanoStartToCloseBps, 2), "% ; graduation-to-close", ethers.formatUnits(nanoGraduationToCloseBps, 2), "%. ");
+  console.log("24h public-token baseline / +30% post-liquidity tx:", waveBaseTxTotal, "/", waveBoostTxTotal, "; measured extra volume", ethers.formatEther(boostPublicWbnbVolume), "WBNB vs baseline", ethers.formatEther(baselinePublicWbnbVolume), "WBNB; measured volume uplift", ethers.formatUnits(publicBoostBps, 2), "%.");
+  console.log("24h canonical NANO wave transactions:", waveNanoTxTotal, "; NANO WBNB wave volume", ethers.formatEther(waveNanoWbnbVolume), "WBNB.");
+  console.log("24h WBNB volume (V1 pairs + V3 singleton):", ethers.formatEther(totalWbnbVolume + v3WaveWbnbVolume), "WBNB; V1", ethers.formatEther(totalWbnbVolume), "; V3", ethers.formatEther(v3WaveWbnbVolume), "; total swap/operation transactions", totalWaveTransactions, ".");
+  console.log("Five exercised bot archetypes: launchpad snipers", launchpadSniperBuys, "; Tri-DEX internal MMVault", botMetrics.length, "token buckets; RFQ solver fills 1 (maker-signed, relayer-paid); liquidation/Dutch keepers 2; TWAP/ALM keeper 3 whale slices + ALM compounding.");
+  console.log("Gasless USDT Paymaster: no Paymaster contract exists in the current deployment inventory; RFQ solver fills are gas-sponsored but are not represented as Paymaster transactions.");
+  for (const row of waveVolumeRows) { const wm = waveMetrics.find(x => x.name === row.name); console.log("WAVE_ECONOMICS", row.name, "V1 WBNB volume", ethers.formatEther(row.volume), "V3 WBNB volume", ethers.formatEther(row.v3Volume), "V1 swaps", row.swaps, "V3 swaps", row.v3Swaps, "public baseline tx", row.baseTx, "public +30% tx", row.boostTx, "NANO tx", row.nanoTx, "V2 tx", wm.v2Tx, "V3 tx", wm.v3Tx, "buyback tx", wm.buybackTx); }
+  console.log("Canonical $35k graduation developer payout receipt:", ethers.formatEther(canonicalProjectPayoutBnb), "BNB / USD", ethers.formatUnits(canonicalProjectPayoutUsdE8, 18));
+  console.log("Developer net payouts: graduation", ethers.formatEther(canonicalProjectPayoutBnb), "BNB + automatic", ethers.formatEther(autoDevTotal), "WBNB; automatic USD", ethers.formatEther(autoDevUsd));
+  console.log("Ecosystem four-way allocations [MMVault, buyback/liquidity, Asia rebate, keeper gas] WBNB:", ...sweepAllocations.map(x => ethers.formatEther(x)));
+  console.log("NanoMMVault isolated reserves:", ethers.formatEther(botMetrics.reduce((sum, x) => sum + x.allocated, 0n)), "WBNB; retained bot P/L", ethers.formatEther(botMetrics.reduce((sum, x) => sum + x.pnl, 0n)), "WBNB.");
   console.log("Dashboard .env.local:", dashboardEnvPath);
   console.log("=======================================================");
 }
