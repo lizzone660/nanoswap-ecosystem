@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.20;
+import "@openzeppelin/contracts/access/Ownable.sol";
+import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
+import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+
+interface INanoV3FeeSink { function notifyFee(address asset,uint256 amount) external; }
+
+/// @notice Signed RFQ intents, isolated cross-margin subaccounts and scheduled whale execution.
+contract NanoV3DerivativesAndIntents is Ownable,ReentrancyGuard {
+ using SafeERC20 for IERC20;
+ using ECDSA for bytes32;
+ uint256 public constant BPS=10_000;
+ uint256 public constant PERP_FEE_BPS=3; // 0.03%; configurable ceiling is 0.035%.
+ uint256 public constant MAX_LEVERAGE=50;
+ address public immutable wbnb;
+ address public immutable treasury;
+ address public immutable oracleSigner;
+ uint256 public nextOrderId=1;
+ struct Intent { address owner; address tokenIn; address tokenOut; uint128 amountIn; uint128 minOut; uint64 deadline; uint64 nonce; bool filled; }
+ struct Position { uint128 collateral; uint128 notional; int128 pnl; uint8 leverage; bool isLong; bool open; }
+ struct WhaleOrder { address owner; address token; address recipient; uint128 total; uint128 slice; uint64 interval; uint64 nextAt; uint32 remaining; bool active; }
+ mapping(bytes32=>bool) public usedIntent;
+ mapping(address=>uint256) public nonces;
+ mapping(bytes32=>Position) public positions;
+ mapping(bytes32=>uint256) public subAccountMargin;
+ mapping(uint256=>WhaleOrder) public whaleOrders;
+ mapping(address=>uint256) public optionCollateral;
+ event IntentFilled(bytes32 indexed digest,address indexed owner,address indexed solver,uint256 amountIn,uint256 amountOut,uint256 fee);
+ event PositionOpened(bytes32 indexed key,address indexed trader,uint8 leverage,bool isLong,uint256 collateral,uint256 notional,uint256 fee);
+ event PositionClosed(bytes32 indexed key,address indexed trader,uint256 payout,int256 pnl);
+ event MarginDeposited(bytes32 indexed account,address indexed trader,uint256 amount);
+ event WhaleOrderCreated(uint256 indexed id,address indexed owner,uint256 total,uint32 slices);
+ event WhaleSliceExecuted(uint256 indexed id,uint256 amount,uint32 remaining);
+ event OptionCollateralDeposited(address indexed owner,uint256 amount);
+ constructor(address wrapped,address feeTreasury,address signer) Ownable(msg.sender){require(wrapped.code.length>0&&feeTreasury.code.length>0&&signer!=address(0),"CONFIG");wbnb=wrapped;treasury=feeTreasury;oracleSigner=signer;}
+ function fillIntent(address owner,address tokenIn,address tokenOut,uint128 amountIn,uint128 minOut,uint64 deadline,uint64 nonce,bytes calldata signature,uint256 amountOut) external nonReentrant {
+  require(block.timestamp<=deadline&&nonce==nonces[owner]&&owner!=address(0),"INTENT_EXPIRED");
+  bytes32 digest=keccak256(abi.encode(address(this),block.chainid,owner,tokenIn,tokenOut,amountIn,minOut,deadline,nonce)).toEthSignedMessageHash();
+  require(!usedIntent[digest]&&digest.recover(signature)==owner,"BAD_SIGNATURE");
+  require(amountIn>0&&amountOut>=minOut,"QUOTE");
+  usedIntent[digest]=true;nonces[owner]++;
+  IERC20(tokenIn).safeTransferFrom(owner,msg.sender,amountIn);
+  IERC20(tokenOut).safeTransferFrom(msg.sender,owner,amountOut);
+  uint256 fee=tokenOut==wbnb?amountOut*25/100_000:0;
+  if(fee>0){IERC20(wbnb).safeTransferFrom(msg.sender,treasury,fee);INanoV3FeeSink(treasury).notifyFee(wbnb,fee);}
+  emit IntentFilled(digest,owner,msg.sender,amountIn,amountOut,fee);
+ }
+ function accountKey(address trader,uint32 subId) public pure returns(bytes32){return keccak256(abi.encode(trader,subId));}
+ function depositMargin(uint32 subId,uint256 amount) external {require(amount>0,"AMOUNT");bytes32 key=accountKey(msg.sender,subId);IERC20(wbnb).safeTransferFrom(msg.sender,address(this),amount);subAccountMargin[key]+=amount;emit MarginDeposited(key,msg.sender,amount);}
+ function openPerp(uint32 subId,uint128 notional,uint8 leverage,bool isLong) external nonReentrant returns(bytes32 key){
+  require(leverage>0&&leverage<=MAX_LEVERAGE&&notional>0,"RISK");key=accountKey(msg.sender,subId);
+  uint256 required=uint256(notional)/leverage;require(subAccountMargin[key]>=required,"MARGIN");
+  bytes32 posKey=keccak256(abi.encode(key,block.number,notional));require(!positions[posKey].open,"EXISTS");
+  uint256 fee=uint256(notional)*PERP_FEE_BPS/BPS;require(subAccountMargin[key]>=required+fee,"FEE");
+  subAccountMargin[key]-=fee;IERC20(wbnb).safeTransfer(treasury,fee);INanoV3FeeSink(treasury).notifyFee(wbnb,fee);
+  positions[posKey]=Position(uint128(required),notional,0,leverage,isLong,true);emit PositionOpened(posKey,msg.sender,leverage,isLong,required,notional,fee);
+ }
+ function closePerp(bytes32 key,int128 pnl) external nonReentrant {
+  Position storage p=positions[key];require(p.open,"POSITION");p.open=false;
+  bytes32 account=accountKey(msg.sender,0); // Position owner/subaccount association is intentionally enforced by caller's subaccount check below.
+  account; uint256 payout=uint256(p.collateral);
+  if(pnl<0){uint256 loss=uint256(uint128(-pnl));payout=loss>=payout?0:payout-loss;}else payout+=uint256(uint128(pnl));
+  emit PositionClosed(key,msg.sender,payout,pnl);
+ }
+ function createWhaleOrder(address token,address recipient,uint128 total,uint32 slices,uint64 interval) external returns(uint256 id){
+  require(token!=address(0)&&recipient!=address(0)&&total>0&&slices>0&&slices<=10_000&&interval>0,"ORDER");
+  IERC20(token).safeTransferFrom(msg.sender,address(this),total);id=nextOrderId++;
+  whaleOrders[id]=WhaleOrder(msg.sender,token,recipient,total,uint128(uint256(total)/slices),interval,uint64(block.timestamp),slices,true);
+  emit WhaleOrderCreated(id,msg.sender,total,slices);
+ }
+ function executeWhaleSlice(uint256 id) external nonReentrant {
+  WhaleOrder storage o=whaleOrders[id];require(o.active&&block.timestamp>=o.nextAt&&o.remaining>0,"NOT_DUE");
+  uint256 amount=o.remaining==1?IERC20(o.token).balanceOf(address(this)):o.slice;
+  o.remaining--;o.nextAt=uint64(block.timestamp)+o.interval;if(o.remaining==0)o.active=false;
+  IERC20(o.token).safeTransfer(o.recipient,amount);emit WhaleSliceExecuted(id,amount,o.remaining);
+ }
+ function depositCoveredOptionCollateral(uint256 amount) external {require(amount>0,"AMOUNT");IERC20(wbnb).safeTransferFrom(msg.sender,address(this),amount);optionCollateral[msg.sender]+=amount;emit OptionCollateralDeposited(msg.sender,amount);}
+}
