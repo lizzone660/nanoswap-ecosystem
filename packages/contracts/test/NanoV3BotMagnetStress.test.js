@@ -75,6 +75,7 @@ describe("NanoSwap V3 bot-magnet engine", function () {
     const {owner,trader,mm,wbnb,usdt,treasury,deploy}=await fixture();
     const engine=await deploy("NanoV3YieldAndSocialEngine",wbnb.target,usdt.target,treasury.target,ethers.ZeroAddress.replace("0x0000000000000000000000000000000000000000","0x000000000000000000000000000000000000dEaD"));
     await usdt.mint(trader.address,ethers.parseEther("100"));
+    await usdt.mint(mm.address,ethers.parseEther("10"));
     const vaultId=await engine.createAlmVault.staticCall(usdt.target);
     await engine.createAlmVault(usdt.target);
     await usdt.connect(trader).approve(engine.target,ethers.parseEther("50"));
@@ -87,6 +88,7 @@ describe("NanoSwap V3 bot-magnet engine", function () {
     const predictionId=await engine.createPrediction.staticCall(predictionClose);
     await engine.createPrediction(predictionClose);
     await usdt.connect(trader).approve(engine.target,ethers.parseEther("20"));
+    await usdt.connect(mm).approve(engine.target,ethers.parseEther("10"));
     await engine.connect(trader).stakePrediction(predictionId,true,ethers.parseEther("10"));
     await engine.connect(mm).stakePrediction(predictionId,false,ethers.parseEther("10"));
     await ethers.provider.send("evm_increaseTime",[300]);await ethers.provider.send("evm_mine",[]);
