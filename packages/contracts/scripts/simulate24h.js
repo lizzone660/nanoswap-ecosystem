@@ -207,12 +207,12 @@ async function main() {
   const escrowUnlock = BigInt((await ethers.provider.getBlock("latest")).timestamp + 300);
   const escrowId = await v3Yield.connect(trader).createVestingEscrow.staticCall(await users[2].getAddress(), d.external.usdt, usd(5), escrowUnlock, escrowUnlock + 3600n);
   await (await v3Yield.connect(trader).createVestingEscrow(await users[2].getAddress(), d.external.usdt, usd(5), escrowUnlock, escrowUnlock + 3600n)).wait();
-  const predictionClose = BigInt((await ethers.provider.getBlock("latest")).timestamp + 300);
+  const predictionClose = BigInt((await ethers.provider.getBlock("latest")).timestamp + 600);
   const predictionId = await v3Yield.createPrediction.staticCall(predictionClose);
   await (await v3Yield.createPrediction(predictionClose)).wait();
   await (await usdt.connect(trader).approve(await v3Yield.getAddress(), usd(10))).wait();
   await (await v3Yield.connect(trader).stakePrediction(predictionId, true, usd(10))).wait();
-  await advance(300); await (await v3Yield.settlePrediction(predictionId, 1)).wait();
+  await advance(600); await (await v3Yield.settlePrediction(predictionId, 1)).wait();
   await (await v3Yield.connect(trader).claimPrediction(predictionId)).wait();
   await (await usdt.connect(trader).approve(await v3Yield.getAddress(), usd(10))).wait();
   const auctionId = await v3Yield.connect(trader).createLiquidationAuction.staticCall(d.external.usdt, usd(10), E("0.005"), E("0.002"), 900);
