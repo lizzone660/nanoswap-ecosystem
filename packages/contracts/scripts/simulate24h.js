@@ -84,13 +84,16 @@ async function main() {
   const promoMin = await launchpad.minimumPromoDevBuyWei();
   const paidMin = await launchpad.minimumDevBuyWei();
   const launched = [];
+  let paidCurveFees = 0n;
   for (let index = 1; index <= 200; index++) {
     const signer = users[(index - 1) % users.length];
     const promo = index <= 50;
     const creator = promo ? promoCreators[Math.floor((index - 1) / 2)] : await signer.getAddress();
+    const value = promo ? promoMin : paidMin;
+    if (!promo) paidCurveFees += value * 25n / 10000n;
     const tx = await launchpad.connect(signer).createTokenFor(
       creator, "NanoSim " + index, "NS" + index, E("1000000000"), 0, 0, 0,
-      { value: promo ? promoMin : paidMin }
+      { value }
     );
     const receipt = await tx.wait();
     const event = receipt.logs.map((log) => {
@@ -105,7 +108,7 @@ async function main() {
   }
 
   // Graduate each paid curve so its 25-bps fee and $50 migration fee are actually collected.
-  let paidCurveFees = 0n, paidMigrationFees = 0n;
+  let paidMigrationFees = 0n;
   for (const item of launched.filter((x) => !x.promo)) {
     const curve = await at("NanoBondingCurve", item.curve);
     const bps = await curve.curveFeeBps();
