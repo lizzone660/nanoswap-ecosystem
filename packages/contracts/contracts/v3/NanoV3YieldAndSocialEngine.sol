@@ -3,6 +3,7 @@ pragma solidity ^0.8.20;
 import "@openzeppelin/contracts/access/Ownable.sol";
 import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
+import "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 
@@ -11,7 +12,7 @@ interface INanoV3PaymasterTarget { function executeGasless(address user,bytes ca
 
 /// @notice Modular V3 vault, escrow, prediction, liquidation and relayer primitives.
 contract NanoV3YieldAndSocialEngine is Ownable,ReentrancyGuard {
- using SafeERC20 for IERC20; using ECDSA for bytes32;
+ using SafeERC20 for IERC20; using ECDSA for bytes32; using MessageHashUtils for bytes32;
  uint256 public constant BPS=10_000; uint256 public constant SERVICE_FEE_BPS=5;
  address public immutable wbnb; address public immutable usdt; address public immutable treasury; address public immutable dead;
  uint256 public nextId=1;
