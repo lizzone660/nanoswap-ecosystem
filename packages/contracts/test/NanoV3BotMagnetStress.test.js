@@ -72,6 +72,20 @@ describe("NanoSwap V3 bot-magnet engine", function () {
     expect(await wbnb.balanceOf(trader.address)).to.be.gt(before);
   });
 
+  it("settles a covered call with oracle-gated exercise and WBNB protocol fee capture",async function(){
+    const {owner,trader,wbnb,usdt,treasury,deploy}=await fixture();
+    const derivatives=await deploy("NanoV3DerivativesAndIntents",wbnb.target,treasury.target,owner.address);
+    await usdt.approve(derivatives.target,ethers.parseEther("10"));
+    await derivatives.writeCoveredOption(usdt.target,ethers.parseEther("10"),ethers.parseEther("0.001"),BigInt((await ethers.provider.getBlock("latest")).timestamp+300),true,ethers.parseEther("0.01"));
+    await wbnb.transfer(trader.address,ethers.parseEther("1"));
+    await wbnb.connect(trader).approve(derivatives.target,ethers.parseEther("1"));
+    await derivatives.connect(trader).buyCoveredOption(1);
+    await derivatives.setOptionSettlementPrice(usdt.target,ethers.parseEther("0.002"));
+    await derivatives.connect(trader).exerciseCoveredOption(1);
+    expect(await usdt.balanceOf(trader.address)).to.equal(ethers.parseEther("10"));
+    expect(await treasury.devAccruedWbnb()).to.be.gt(0);
+  });
+
   it("exercises ALM shares, vesting, prediction settlement, Dutch auction and authorized TWAP publishing",async function(){
     const {owner,trader,mm,wbnb,usdt,treasury,deploy}=await fixture();
     const engine=await deploy("NanoV3YieldAndSocialEngine",wbnb.target,usdt.target,treasury.target,ethers.ZeroAddress.replace("0x0000000000000000000000000000000000000000","0x000000000000000000000000000000000000dEaD"));
