@@ -55,6 +55,7 @@ async function main() {
   const mmWbnbBefore = await wbnb.balanceOf(await mmVault.getAddress());
   const treasuryWbnbBefore = await wbnb.balanceOf(d.treasury);
   const oracleRound = await feed.latestRoundData();
+  const oraclePriceE18 = BigInt(oracleRound[1]) * 10n ** 10n;
   console.log("Starting 24-hour simulation; oracle USD/BNB:", ethers.formatUnits(oracleRound[1], 8));
 
   // Canonical $NANO: $136k reserve, $35k developer allocation, $101k price-neutral tri-DEX LP.
