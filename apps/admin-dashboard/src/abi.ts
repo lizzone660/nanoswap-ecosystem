@@ -21,3 +21,21 @@ export const launchpadAbi=[{type:"event",name:"CurveCreated",inputs:[{indexed:tr
 export const curveAbi=[{type:"event",name:"Bought",inputs:[{indexed:true,name:"buyer",type:"address"},{indexed:false,name:"bnbIn",type:"uint256"},{indexed:false,name:"tokensOut",type:"uint256"},{indexed:false,name:"fee",type:"uint256"}]},{type:"event",name:"Sold",inputs:[{indexed:true,name:"seller",type:"address"},{indexed:false,name:"tokensIn",type:"uint256"},{indexed:false,name:"bnbOut",type:"uint256"},{indexed:false,name:"fee",type:"uint256"}]},{type:"event",name:"TradingTaxCollected",inputs:[{indexed:true,name:"pair",type:"address"},{indexed:true,name:"trader",type:"address"},{indexed:false,name:"protocolTax",type:"uint256"},{indexed:false,name:"creatorTax",type:"uint256"},{indexed:false,name:"treasuryRecipient",type:"address"},{indexed:false,name:"creatorRecipient",type:"address"}]},{type:"event",name:"Graduated",inputs:[{indexed:false,name:"feeWei",type:"uint256"},{indexed:false,name:"liquidityWei",type:"uint256"}]}] as const;
 
 export const priceFeedAbi=[{type:"function",name:"latestRoundData",stateMutability:"view",inputs:[],outputs:[{type:"uint80"},{type:"int256"},{type:"uint256"},{type:"uint256"},{type:"uint80"}]},{type:"function",name:"decimals",stateMutability:"view",inputs:[],outputs:[{type:"uint8"}]}] as const;
+
+export const v3PoolAbi=[
+ {type:"event",name:"PoolCreated",inputs:[{indexed:true,name:"poolId",type:"uint256"},{indexed:true,name:"token",type:"address"},{indexed:false,name:"fee",type:"uint24"}]},
+ {type:"event",name:"Swap",inputs:[{indexed:true,name:"poolId",type:"uint256"},{indexed:true,name:"sender",type:"address"},{indexed:true,name:"recipient",type:"address"},{indexed:false,name:"wbnbForToken",type:"bool"},{indexed:false,name:"amountIn",type:"uint256"},{indexed:false,name:"amountOut",type:"uint256"},{indexed:false,name:"fee",type:"uint256"}]},
+ {type:"event",name:"FlashLoan",inputs:[{indexed:true,name:"receiver",type:"address"},{indexed:true,name:"token",type:"address"},{indexed:false,name:"amount",type:"uint256"},{indexed:false,name:"fee",type:"uint256"}]}
+] as const;
+export const v3DerivativesAbi=[
+ {type:"event",name:"IntentFilled",inputs:[{indexed:true,name:"digest",type:"bytes32"},{indexed:true,name:"owner",type:"address"},{indexed:true,name:"solver",type:"address"},{indexed:false,name:"amountIn",type:"uint256"},{indexed:false,name:"amountOut",type:"uint256"},{indexed:false,name:"fee",type:"uint256"}]},
+ {type:"event",name:"PositionOpened",inputs:[{indexed:true,name:"key",type:"bytes32"},{indexed:true,name:"trader",type:"address"},{indexed:false,name:"leverage",type:"uint8"},{indexed:false,name:"isLong",type:"bool"},{indexed:false,name:"collateral",type:"uint256"},{indexed:false,name:"notional",type:"uint256"},{indexed:false,name:"fee",type:"uint256"}]},
+ {type:"event",name:"WhaleSliceExecuted",inputs:[{indexed:true,name:"id",type:"uint256"},{indexed:false,name:"amount",type:"uint256"},{indexed:false,name:"remaining",type:"uint32"}]}
+] as const;
+export const v3YieldAbi=[
+ {type:"event",name:"VaultDeposit",inputs:[{indexed:true,name:"id",type:"uint256"},{indexed:true,name:"user",type:"address"},{indexed:false,name:"assets",type:"uint256"},{indexed:false,name:"shares",type:"uint256"}]},
+ {type:"event",name:"PredictionCreated",inputs:[{indexed:true,name:"id",type:"uint256"},{indexed:false,name:"closesAt",type:"uint64"}]},
+ {type:"event",name:"AuctionFilled",inputs:[{indexed:true,name:"id",type:"uint256"},{indexed:true,name:"buyer",type:"address"},{indexed:false,name:"price",type:"uint256"}]},
+ {type:"event",name:"GaslessExecuted",inputs:[{indexed:true,name:"user",type:"address"},{indexed:true,name:"relayer",type:"address"},{indexed:true,name:"target",type:"address"},{indexed:false,name:"nonce",type:"uint256"}]},
+ {type:"event",name:"FeePaid",inputs:[{indexed:true,name:"source",type:"address"},{indexed:false,name:"amount",type:"uint256"}]}
+] as const;
