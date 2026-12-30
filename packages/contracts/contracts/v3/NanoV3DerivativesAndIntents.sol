@@ -13,15 +13,15 @@ contract NanoV3DerivativesAndIntents is Ownable,ReentrancyGuard {
  using SafeERC20 for IERC20;
  using ECDSA for bytes32;
  uint256 public constant BPS=10_000;
- uint256 public constant PERP_FEE_BPS=3; // 0.03%; configurable ceiling is 0.035%.
+ uint256 public constant PERP_FEE_UNITS=35; // 0.035% in 1e5 units.
  uint256 public constant MAX_LEVERAGE=50;
  address public immutable wbnb;
  address public immutable treasury;
  address public immutable oracleSigner;
  uint256 public nextOrderId=1;
  struct Intent { address owner; address tokenIn; address tokenOut; uint128 amountIn; uint128 minOut; uint64 deadline; uint64 nonce; bool filled; }
- struct Position { uint128 collateral; uint128 notional; int128 pnl; uint8 leverage; bool isLong; bool open; }
- struct WhaleOrder { address owner; address token; address recipient; uint128 total; uint128 slice; uint64 interval; uint64 nextAt; uint32 remaining; bool active; }
+ struct Position { address trader; uint32 subId; uint128 collateral; uint128 notional; uint8 leverage; bool isLong; bool open; }
+ struct WhaleOrder { address owner; address token; address recipient; uint128 remainingAmount; uint128 slice; uint64 interval; uint64 nextAt; uint32 remaining; bool active; }
  mapping(bytes32=>bool) public usedIntent;
  mapping(address=>uint256) public nonces;
  mapping(bytes32=>Position) public positions;
@@ -54,15 +54,16 @@ contract NanoV3DerivativesAndIntents is Ownable,ReentrancyGuard {
   require(leverage>0&&leverage<=MAX_LEVERAGE&&notional>0,"RISK");key=accountKey(msg.sender,subId);
   uint256 required=uint256(notional)/leverage;require(subAccountMargin[key]>=required,"MARGIN");
   bytes32 posKey=keccak256(abi.encode(key,block.number,notional));require(!positions[posKey].open,"EXISTS");
-  uint256 fee=uint256(notional)*PERP_FEE_BPS/BPS;require(subAccountMargin[key]>=required+fee,"FEE");
+  uint256 fee=uint256(notional)*PERP_FEE_UNITS/100_000;require(subAccountMargin[key]>=required+fee,"FEE");
   subAccountMargin[key]-=fee;IERC20(wbnb).safeTransfer(treasury,fee);INanoV3FeeSink(treasury).notifyFee(wbnb,fee);
-  positions[posKey]=Position(uint128(required),notional,0,leverage,isLong,true);emit PositionOpened(posKey,msg.sender,leverage,isLong,required,notional,fee);
+  positions[posKey]=Position(msg.sender,subId,uint128(required),notional,leverage,isLong,true);emit PositionOpened(posKey,msg.sender,leverage,isLong,required,notional,fee);
  }
  function closePerp(bytes32 key,int128 pnl) external nonReentrant {
-  Position storage p=positions[key];require(p.open,"POSITION");p.open=false;
-  bytes32 account=accountKey(msg.sender,0); // Position owner/subaccount association is intentionally enforced by caller's subaccount check below.
-  account; uint256 payout=uint256(p.collateral);
+  Position storage p=positions[key];require(p.open&&p.trader==msg.sender,"POSITION_OWNER");p.open=false;
+  uint256 payout=uint256(p.collateral);
   if(pnl<0){uint256 loss=uint256(uint128(-pnl));payout=loss>=payout?0:payout-loss;}else payout+=uint256(uint128(pnl));
+  subAccountMargin[accountKey(msg.sender,p.subId)]+=payout;
+  IERC20(wbnb).safeTransfer(msg.sender,payout);
   emit PositionClosed(key,msg.sender,payout,pnl);
  }
  function createWhaleOrder(address token,address recipient,uint128 total,uint32 slices,uint64 interval) external returns(uint256 id){
@@ -73,8 +74,8 @@ contract NanoV3DerivativesAndIntents is Ownable,ReentrancyGuard {
  }
  function executeWhaleSlice(uint256 id) external nonReentrant {
   WhaleOrder storage o=whaleOrders[id];require(o.active&&block.timestamp>=o.nextAt&&o.remaining>0,"NOT_DUE");
-  uint256 amount=o.remaining==1?IERC20(o.token).balanceOf(address(this)):o.slice;
-  o.remaining--;o.nextAt=uint64(block.timestamp)+o.interval;if(o.remaining==0)o.active=false;
+  uint256 amount=o.remaining==1?o.remainingAmount:o.slice;
+  o.remainingAmount-=uint128(amount);o.remaining--;o.nextAt=uint64(block.timestamp)+o.interval;if(o.remaining==0)o.active=false;
   IERC20(o.token).safeTransfer(o.recipient,amount);emit WhaleSliceExecuted(id,amount,o.remaining);
  }
  function depositCoveredOptionCollateral(uint256 amount) external {require(amount>0,"AMOUNT");IERC20(wbnb).safeTransferFrom(msg.sender,address(this),amount);optionCollateral[msg.sender]+=amount;emit OptionCollateralDeposited(msg.sender,amount);}
