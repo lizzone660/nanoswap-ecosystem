@@ -126,8 +126,8 @@ async function main() {
     const curve = await at("NanoBondingCurve", item.curve);
     const bps = await curve.curveFeeBps();
     const migrationFee = await curve.migrationFeeWei();
-    if (bps !== 25 || migrationFee !== E("0.025")) {
-      throw new Error("Unexpected paid launch fee configuration at index " + item.index);
+    if (bps !== 25n || migrationFee !== E("0.025")) {
+      throw new Error("Unexpected paid launch fee configuration at index " + item.index + ": curveFeeBps=" + bps + ", migrationFeeWei=" + migrationFee);
     }
     const requiredNet = E("24") - await curve.reserveWei();
     const gross = ceilDiv(requiredNet * 10000n, 10000n - bps);
