@@ -115,6 +115,7 @@ contract NanoV3DerivativesAndIntents is Ownable,ReentrancyGuard {
  }
  function expireCoveredOption(uint256 id) external nonReentrant {
   OptionSeries storage o=options[id];require(o.writer==msg.sender&&!o.settled&&block.timestamp>=o.expiry,"OPTION");
+  if(o.purchased){uint256 price=settlementPriceWbnb[o.asset];require(price>0,"NO_PRICE");require(o.isCall?price<=o.strikeWbnb:price>=o.strikeWbnb,"OPTION_ITM");}
   o.settled=true;uint256 collateral=o.isCall?o.amount:uint256(o.strikeWbnb)*o.amount/1 ether;
   IERC20(o.isCall?o.asset:wbnb).safeTransfer(o.writer,collateral);emit CoveredOptionExpired(id);
  }
