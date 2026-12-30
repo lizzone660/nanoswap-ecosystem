@@ -303,6 +303,27 @@ async function main() {
     console.log("Gas benchmark unavailable on this deployment manifest:", error.shortMessage || error.message);
   }
 
+  // EIP-712 RFQ solver fill with maker nonce protection and WBNB fee settlement.
+  await (await usdt.connect(trader).approve(await v3Derivatives.getAddress(), usd(10))).wait();
+  await (await wbnb.connect(admin).approve(await v3Derivatives.getAddress(), E("2"))).wait();
+  const rfqDeadline = BigInt((await ethers.provider.getBlock("latest")).timestamp + 600);
+  const rfqChainId = (await ethers.provider.getNetwork()).chainId;
+  const rfqDomain = { name: "NanoSwap V3 RFQ", version: "1", chainId: rfqChainId, verifyingContract: await v3Derivatives.getAddress() };
+  const rfqTypes = { RfqIntent: [
+    { name: "maker", type: "address" }, { name: "tokenIn", type: "address" }, { name: "tokenOut", type: "address" },
+    { name: "amountIn", type: "uint128" }, { name: "minOut", type: "uint128" }, { name: "minSolverOut", type: "uint128" },
+    { name: "nonce", type: "uint256" }, { name: "deadline", type: "uint256" }, { name: "chainId", type: "uint256" },
+    { name: "verifyingContract", type: "address" }
+  ] };
+  const rfqValue = { maker: await trader.getAddress(), tokenIn: d.external.usdt, tokenOut: d.external.wbnb,
+    amountIn: usd(10), minOut: E("0.009"), minSolverOut: E("0.01"), nonce: 9001, deadline: rfqDeadline,
+    chainId: rfqChainId, verifyingContract: await v3Derivatives.getAddress() };
+  const rfqSignature = await trader.signTypedData(rfqDomain, rfqTypes, rfqValue);
+  await (await v3Derivatives.fillSignedRfqIntent(
+    rfqValue.maker, rfqValue.tokenIn, rfqValue.tokenOut, rfqValue.amountIn, rfqValue.minOut,
+    rfqValue.minSolverOut, rfqValue.nonce, rfqDeadline, rfqSignature, E("0.011")
+  )).wait();
+
   // WBNB-denominated V3 fees are already credited by each fee-producing module.
   console.log("V3 singleton swaps:", v3SwapCount, "; flash loans: 1; perp opens: 1; TWAP slices: 3; ALM deposits: 1; predictions settled: 1; Dutch auctions filled: 1.");
   console.log("V3 WBNB ledger credits: developer", ethers.formatEther((await treasury.devAccruedWbnb())-v3DevBefore), "WBNB; ecosystem", ethers.formatEther((await treasury.ecosystemAccruedWbnb())-v3EcoBefore), "WBNB.");
