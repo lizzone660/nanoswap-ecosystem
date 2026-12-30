@@ -55,7 +55,7 @@ contract NanoV3DerivativesAndIntents is Ownable,ReentrancyGuard {
   uint256 required=uint256(notional)/leverage;require(subAccountMargin[key]>=required,"MARGIN");
   bytes32 posKey=keccak256(abi.encode(key,block.number,notional));require(!positions[posKey].open,"EXISTS");
   uint256 fee=uint256(notional)*PERP_FEE_UNITS/100_000;require(subAccountMargin[key]>=required+fee,"FEE");
-  subAccountMargin[key]-=fee;IERC20(wbnb).safeTransfer(treasury,fee);INanoV3FeeSink(treasury).notifyFee(wbnb,fee);
+  subAccountMargin[key]-=required+fee;IERC20(wbnb).safeTransfer(treasury,fee);INanoV3FeeSink(treasury).notifyFee(wbnb,fee);
   positions[posKey]=Position(msg.sender,subId,uint128(required),notional,leverage,isLong,true);emit PositionOpened(posKey,msg.sender,leverage,isLong,required,notional,fee);
  }
  function closePerp(bytes32 key,int128 pnl) external nonReentrant {
@@ -67,7 +67,7 @@ contract NanoV3DerivativesAndIntents is Ownable,ReentrancyGuard {
   emit PositionClosed(key,msg.sender,payout,pnl);
  }
  function createWhaleOrder(address token,address recipient,uint128 total,uint32 slices,uint64 interval) external returns(uint256 id){
-  require(token!=address(0)&&recipient!=address(0)&&total>0&&slices>0&&slices<=10_000&&interval>0,"ORDER");
+  require(token!=address(0)&&recipient!=address(0)&&total>0&&slices>0&&slices<=total&&slices<=10_000&&interval>0,"ORDER");
   IERC20(token).safeTransferFrom(msg.sender,address(this),total);id=nextOrderId++;
   whaleOrders[id]=WhaleOrder(msg.sender,token,recipient,total,uint128(uint256(total)/slices),interval,uint64(block.timestamp),slices,true);
   emit WhaleOrderCreated(id,msg.sender,total,slices);
