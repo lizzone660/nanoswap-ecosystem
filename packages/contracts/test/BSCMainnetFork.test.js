@@ -99,6 +99,25 @@ describe("BSCMainnetFork — real BSC dependencies, deployment gas and end-to-en
     expect(await controller.targetBnbWei()).gt(0n);
   });
 
+
+  it("uses the real PancakeSwap WBNB/USDT quote when Chainlink is zero or stale", async function () {
+    const treasury = await ethers.getContractAt("NanoTreasurySplitter", out.treasury);
+    expect((await treasury.router()).toLowerCase()).eq(BSC.pancake.toLowerCase());
+    const Feed = await ethers.getContractFactory("AdversarialChainlinkFeed");
+    const fallbackFeed = await Feed.deploy(8, 0n);
+    await fallbackFeed.waitForDeployment();
+    const now = (await ethers.provider.getBlock("latest")).timestamp;
+    const beforeZero = await treasury.devAccruedWbnb();
+    await treasury.configureSettlement(BSC.wbnb, BSC.pancake, await fallbackFeed.getAddress(), 100, 86400);
+    await (await deployer.sendTransaction({ to: out.treasury, value: E("0.1") })).wait();
+    const afterZero = await treasury.devAccruedWbnb();
+    expect(afterZero).gt(beforeZero);
+    await fallbackFeed.setRound(2, 200000000000n, now - 86401, 2);
+    await (await deployer.sendTransaction({ to: out.treasury, value: E("0.1") })).wait();
+    expect(await treasury.devAccruedWbnb()).gt(afterZero);
+    await treasury.configureSettlement(BSC.wbnb, BSC.pancake, BSC.feed, 100, 86400);
+  });
+
   it("graduates canonical NANO at $136k, pays $35k to the developer and funds all three LP venues with $101k of WBNB/NANO liquidity", async function () {
     const target = await controller.targetBnbWei();
     let gross = target;
@@ -149,6 +168,13 @@ describe("BSCMainnetFork — real BSC dependencies, deployment gas and end-to-en
     const beforeBiswap = await token.balanceOf(trader.address);
     await (await biswap.swapExactTokensForTokensSupportingFeeOnTransferTokens(tradeAmount, 0, [BSC.wbnb, tokenAddress], trader.address, (await ethers.provider.getBlock("latest")).timestamp + 300)).wait();
     expect(await token.balanceOf(trader.address)).gt(beforeBiswap);
+    const treasury = await ethers.getContractAt("NanoTreasurySplitter", out.treasury);
+    const queuedNanoTax = await treasury.pendingFeeAmounts(tokenAddress);
+    expect(queuedNanoTax).gt(0n);
+    const devFeesBeforeQueueProcess = await treasury.devAccruedWbnb();
+    await (await treasury.processPendingERC20Fees(tokenAddress, queuedNanoTax)).wait();
+    expect(await treasury.pendingFeeAmounts(tokenAddress)).eq(0n);
+    expect(await treasury.devAccruedWbnb()).gt(devFeesBeforeQueueProcess);
 
     const ownerWbnb = wbnb.connect(deployer);
     const fund = E("8");

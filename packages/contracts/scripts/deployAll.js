@@ -37,7 +37,7 @@ async function main(){
  const pancakeAdapter=await Adapter.deploy(pancake,await nano.getAddress(),wbnb,await treasury.getAddress(),local);await pancakeAdapter.waitForDeployment();deploymentInventory.push({name:"TriDexRouterAdapter(PancakeSwap)",address:await pancakeAdapter.getAddress()});
  const biswapAdapter=await Adapter.deploy(biswap,await nano.getAddress(),wbnb,await treasury.getAddress(),local);await biswapAdapter.waitForDeployment();deploymentInventory.push({name:"TriDexRouterAdapter(Biswap)",address:await biswapAdapter.getAddress()});
  deploymentInventory.push({name:"TriDexRouterAdapter(NanoSwap)",address:await nanoAdapter.getAddress()});
- await (await treasury.configureSettlement(wbnb,await nanoRouter.getAddress(),feed,100,86400)).wait();
+ await (await treasury.configureSettlement(wbnb,pancake,feed,100,86400)).wait();
  await (await factory.setStablecoin(usdt,true)).wait();
  if(usdc)await (await factory.setStablecoin(usdc,true)).wait();
  const pairs={};
