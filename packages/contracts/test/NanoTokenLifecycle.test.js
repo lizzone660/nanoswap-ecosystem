@@ -162,7 +162,9 @@ describe("NanoTokenLifecycle — Milestone 2.5", function () {
     const receipt = await tx.wait();
     const devAfter = await ethers.provider.getBalance(owner.address);
     const expectedDevBnb = E("35000") * E("1") / E("100000");
-    expect(devAfter - devBefore).eq(expectedDevBnb);
+    const graduationCurveFee = gross / 100n;
+    const developerCurveFee = graduationCurveFee - (graduationCurveFee * 30n / 100n);
+    expect(devAfter - devBefore).eq(expectedDevBnb + developerCurveFee);
     expect(await controller.graduated()).eq(true);
     expect(await token.postMigrationEnabled()).eq(true);
     expect(await controller.marketReserve()).eq(E("1000000000"));
