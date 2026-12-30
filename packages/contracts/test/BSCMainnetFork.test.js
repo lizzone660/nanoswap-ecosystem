@@ -103,6 +103,9 @@ describe("BSCMainnetFork — real BSC dependencies, deployment gas and end-to-en
   it("uses the real PancakeSwap WBNB/USDT quote when Chainlink is zero or stale", async function () {
     const treasury = await ethers.getContractAt("NanoTreasurySplitter", out.treasury);
     expect((await treasury.router()).toLowerCase()).eq(BSC.pancake.toLowerCase());
+    expect((await treasury.feeRouters(0)).toLowerCase()).eq(BSC.pancake.toLowerCase());
+    expect((await treasury.feeRouters(1)).toLowerCase()).eq(BSC.biswap.toLowerCase());
+    expect((await treasury.feeRouters(2)).toLowerCase()).eq(out.nanoRouter.toLowerCase());
     const Feed = await ethers.getContractFactory("AdversarialChainlinkFeed");
     const fallbackFeed = await Feed.deploy(8, 0n);
     await fallbackFeed.waitForDeployment();

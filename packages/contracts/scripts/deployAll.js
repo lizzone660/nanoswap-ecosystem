@@ -38,6 +38,9 @@ async function main(){
  const biswapAdapter=await Adapter.deploy(biswap,await nano.getAddress(),wbnb,await treasury.getAddress(),local);await biswapAdapter.waitForDeployment();deploymentInventory.push({name:"TriDexRouterAdapter(Biswap)",address:await biswapAdapter.getAddress()});
  deploymentInventory.push({name:"TriDexRouterAdapter(NanoSwap)",address:await nanoAdapter.getAddress()});
  await (await treasury.configureSettlement(wbnb,pancake,feed,100,86400)).wait();
+  await (await treasury.configureFeeRouters([pancake,biswap,nanoRouter.target])).wait();
+  const expectedFeeRouters=[pancake,biswap,nanoRouter.target];
+  for(let i=0;i<expectedFeeRouters.length;i++)if((await treasury.feeRouters(i)).toLowerCase()!==expectedFeeRouters[i].toLowerCase())throw new Error("Treasury fee router wiring mismatch at index "+i);
  await (await factory.setStablecoin(usdt,true)).wait();
  if(usdc)await (await factory.setStablecoin(usdc,true)).wait();
  const pairs={};

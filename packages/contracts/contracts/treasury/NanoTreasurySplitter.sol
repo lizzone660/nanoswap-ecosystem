@@ -44,6 +44,7 @@ contract NanoTreasurySplitter is Ownable, ReentrancyGuard {
     uint256 public devAccruedUsdE8;
     uint256 public ecosystemAccruedUsdE8;
     mapping(address => uint256) public pendingFeeAmounts;
+    address[] public feeRouters;
 
     event LedgerCredited(address indexed source,address indexed asset,uint256 amount,uint256 wbnbReceived,uint256 devShare,uint256 ecosystemShare);
     event DevPaid(address indexed recipient,uint256 wbnbAmount,uint256 usdE8,bool automatic);
@@ -52,6 +53,7 @@ contract NanoTreasurySplitter is Ownable, ReentrancyGuard {
     event BucketsConfigured(address mmVault,address liquidityReserve,address asiaHub,address keeperReserve);
     event FeeAssetQueued(address indexed asset,uint256 amount,uint256 pendingTotal);
     event FeeAssetProcessed(address indexed asset,uint256 amount,uint256 wbnbReceived,address indexed caller);
+    event FeeRoutersConfigured(address[] routers);
 
     constructor(address admin,address nano,address stable) Ownable(msg.sender) {
         require(admin != address(0) && nano != address(0) && stable != address(0),"ARGS");
@@ -66,6 +68,18 @@ contract NanoTreasurySplitter is Ownable, ReentrancyGuard {
         wbnb = wrapped; router = dexRouter; bnbUsdFeed = priceFeed;
         slippageBps = slippage; maxOracleAge = oracleAge;
         emit SettlementConfig(wrapped,dexRouter,priceFeed,slippage);
+    }
+
+    function configureFeeRouters(address[] calldata routers_) external onlyOwner {
+        require(routers_.length > 0 && routers_.length <= 3,"ROUTERS");
+        require(routers_[0] == router,"PRIMARY_ROUTER");
+        delete feeRouters;
+        for (uint256 i; i < routers_.length; ++i) {
+            require(routers_[i] != address(0) && routers_[i].code.length > 0,"ROUTER");
+            for (uint256 j; j < i; ++j) require(routers_[i] != routers_[j],"DUPLICATE_ROUTER");
+            feeRouters.push(routers_[i]);
+        }
+        emit FeeRoutersConfigured(routers_);
     }
 
     function configureBuckets(address mm,address liquidity,address asia,address keeper) external onlyOwner {
@@ -123,13 +137,32 @@ contract NanoTreasurySplitter is Ownable, ReentrancyGuard {
 
     function _swapIntoWbnb(address asset,uint256 amount) private {
         require(wbnb != address(0) && router != address(0),"NOT_CONFIGURED");
-        address[] memory path = new address[](2); path[0]=asset; path[1]=wbnb;
-        uint256[] memory quote = INanoTreasuryRouter(router).getAmountsOut(amount,path);
-        require(quote.length == 2 && quote[1] > 0,"NO_QUOTE");
-        uint256 minOut = quote[1] * (BPS-slippageBps) / BPS;
-        IERC20(asset).forceApprove(router,amount);
-        INanoTreasuryRouter(router).swapExactTokensForTokens(amount,minOut,path,address(this),block.timestamp);
-        IERC20(asset).forceApprove(router,0);
+        address[] memory path = new address[](2);
+        path[0] = asset;
+        path[1] = wbnb;
+        uint256 beforeWbnb = IERC20(wbnb).balanceOf(address(this));
+        uint256 count = feeRouters.length == 0 ? 1 : feeRouters.length;
+        bool swapped;
+        for (uint256 i; i < count; ++i) {
+            address candidate = feeRouters.length == 0 ? router : feeRouters[i];
+            if (candidate == address(0) || candidate.code.length == 0) continue;
+            try INanoTreasuryRouter(candidate).getAmountsOut(amount,path) returns (uint256[] memory quote) {
+                if (quote.length != 2 || quote[1] == 0) continue;
+                uint256 minOut = quote[1] * (BPS-slippageBps) / BPS;
+                IERC20(asset).forceApprove(candidate,amount);
+                (bool ok,) = candidate.call(abi.encodeWithSelector(
+                    INanoTreasuryRouter.swapExactTokensForTokens.selector,
+                    amount,minOut,path,address(this),block.timestamp
+                ));
+                IERC20(asset).forceApprove(candidate,0);
+                if (ok) {
+                    require(IERC20(wbnb).balanceOf(address(this)) > beforeWbnb,"NO_WBNB_RECEIVED");
+                    swapped = true;
+                    break;
+                }
+            } catch {}
+        }
+        require(swapped,"NO_FEE_ROUTE");
     }
 
     function _creditWbnb(address source,address asset,uint256 amount,uint256 received) private {
