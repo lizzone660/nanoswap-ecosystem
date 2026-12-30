@@ -79,20 +79,22 @@ contract NanoTreasurySplitter is Ownable, ReentrancyGuard {
     function creditERC20Fee(address asset,uint256 amount) external nonReentrant {
         require(msg.sender == asset && asset.code.length > 0 && amount > 0,"TOKEN_ONLY");
         require(asset != wbnb,"USE_WBNB_CREDIT");
+        uint256 beforeWbnb = IERC20(wbnb).balanceOf(address(this));
         _swapIntoWbnb(asset,amount);
-        _creditWbnb(msg.sender,asset,amount);
+        uint256 received = IERC20(wbnb).balanceOf(address(this))-beforeWbnb;
+        _creditWbnb(msg.sender,asset,amount,received);
     }
 
     function notifyFee(address asset,uint256 amount) external nonReentrant {
         require(msg.sender.code.length > 0 && amount > 0,"FEE");
         require(asset == wbnb && IERC20(wbnb).balanceOf(address(this)) >= amount,"WBNB_ONLY");
-        _creditWbnb(msg.sender,asset,amount);
+        _creditWbnb(msg.sender,asset,amount,amount);
     }
 
     receive() external payable nonReentrant {
         require(wbnb != address(0),"NOT_CONFIGURED");
         INanoTreasuryWBNB(wbnb).deposit{value:msg.value}();
-        _creditWbnb(msg.sender,address(0),msg.value);
+        _creditWbnb(msg.sender,address(0),msg.value,msg.value);
     }
 
     function _swapIntoWbnb(address asset,uint256 amount) private {
@@ -106,25 +108,13 @@ contract NanoTreasurySplitter is Ownable, ReentrancyGuard {
         IERC20(asset).forceApprove(router,0);
     }
 
-    function _creditWbnb(address source,address asset,uint256 amount) private {
-        uint256 total = IERC20(wbnb).balanceOf(address(this));
-        // For ERC-20 callbacks, the router has just delivered the output. For BNB,
-        // deposit() has just wrapped msg.value. Credit only this transaction's output.
-        uint256 received = amount;
-        if (asset != address(0) && asset != wbnb) {
-            address[] memory path = new address[](2); path[0]=asset; path[1]=wbnb;
-            uint256[] memory q = INanoTreasuryRouter(router).getAmountsOut(amount,path);
-            received = q[1] * (BPS-slippageBps) / BPS;
-            // Use the observed WBNB balance delta rather than the quote.
-            require(total >= received,"WBNB_OUTPUT");
-        }
+    function _creditWbnb(address source,address asset,uint256 amount,uint256 received) private {
         require(received > 0,"ZERO_WBNB");
         uint256 dev = received/2;
         uint256 eco = received-dev;
         devAccruedWbnb += dev;
         ecosystemAccruedWbnb += eco;
-        (uint256 price,bool oracleUsed) = _bnbUsdE8();
-        oracleUsed;
+        (uint256 price,) = _bnbUsdE8();
         devAccruedUsdE8 = _valueUsdE8(devAccruedWbnb,price);
         ecosystemAccruedUsdE8 = _valueUsdE8(ecosystemAccruedWbnb,price);
         emit LedgerCredited(source,asset,amount,received,dev,eco);
@@ -178,13 +168,12 @@ contract NanoTreasurySplitter is Ownable, ReentrancyGuard {
 
     function _payDev(bool automatic) private {
         uint256 amount = devAccruedWbnb;
+        uint256 usdValue = devAccruedUsdE8;
         require(amount > 0,"NO_DEV_REVENUE");
         devAccruedWbnb=0; devAccruedUsdE8=0;
         IERC20(wbnb).safeTransfer(adminProfitWallet,amount);
-        emit DevPaid(adminProfitWallet,amount,_valueUsdE8(amount,_safePrice()),automatic);
+        emit DevPaid(adminProfitWallet,amount,usdValue,automatic);
     }
-
-    function _safePrice() private view returns(uint256 price) { (price,) = _bnbUsdE8(); }
 
     function _sweepEcosystem() private {
         uint256 amount=ecosystemAccruedWbnb;
