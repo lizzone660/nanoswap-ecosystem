@@ -3,6 +3,7 @@ pragma solidity ^0.8.20;
 import "@openzeppelin/contracts/access/Ownable.sol";
 import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
+import "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 
@@ -11,7 +12,7 @@ interface INanoV3FeeSink { function notifyFee(address asset,uint256 amount) exte
 /// @notice Signed RFQ intents, isolated cross-margin subaccounts and scheduled whale execution.
 contract NanoV3DerivativesAndIntents is Ownable,ReentrancyGuard {
  using SafeERC20 for IERC20;
- using ECDSA for bytes32;
+ using ECDSA for bytes32; using MessageHashUtils for bytes32;
  uint256 public constant BPS=10_000;
  uint256 public constant PERP_FEE_UNITS=35; // 0.035% in 1e5 units.
  uint256 public constant MAX_LEVERAGE=50;
