@@ -52,7 +52,23 @@ describe("NanoSwap V3 bot-magnet engine", function () {
     const {wbnb,treasury,pool,receiver}=await fixture();
     await receiver.borrow(wbnb.target,ethers.parseEther("1"));
     expect(await treasury.devAccruedWbnb()).to.equal(ethers.parseEther("0.0001"));
-    expect(await treasury.ecosystemAccruedWbnb()).to.equal(ethers.parseEther("0.000001"));
+    expect(await treasury.ecosystemAccruedWbnb()).to.equal(ethers.parseEther("0.0001"));
+  });
+
+  it("requires the trusted oracle to settle perps and returns isolated margin to the trader",async function(){
+    const {owner,trader,wbnb,treasury,deploy}=await fixture();
+    const derivatives=await deploy("NanoV3DerivativesAndIntents",wbnb.target,treasury.target,owner.address);
+    await wbnb.transfer(trader.address,ethers.parseEther("0.2"));
+    await wbnb.connect(trader).approve(derivatives.target,ethers.parseEther("0.2"));
+    await derivatives.connect(trader).depositMargin(9,ethers.parseEther("0.1"));
+    const tx=await derivatives.connect(trader).openPerp(9,ethers.parseEther("0.2"),5,true);
+    const receipt=await tx.wait();
+    const account=await derivatives.accountKey(trader.address,9);
+    const key=ethers.keccak256(ethers.AbiCoder.defaultAbiCoder().encode(["bytes32","uint256","uint128"],[account,receipt.blockNumber,ethers.parseEther("0.2")]));
+    await expect(derivatives.connect(trader).closePerp(key,ethers.parseEther("0.01"))).to.be.revertedWith("ORACLE_ONLY");
+    const before=await wbnb.balanceOf(trader.address);
+    await derivatives.connect(owner).closePerp(key,0);
+    expect(await wbnb.balanceOf(trader.address)).to.be.gt(before);
   });
 
   it("supports batched calls atomically and rejects unauthorized dynamic-fee hooks",async function(){
