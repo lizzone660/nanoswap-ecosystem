@@ -1,0 +1,37 @@
+name: NanoSwap Founder Dashboard CI
+on:
+  push:
+    branches: [main, 'feat/**']
+    paths:
+      - 'apps/admin-dashboard/**'
+      - '.github/workflows/admin-dashboard.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'apps/admin-dashboard/**'
+      - '.github/workflows/admin-dashboard.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  dashboard:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/admin-dashboard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/admin-dashboard/pnpm-lock.yaml
+      - name: Install dashboard dependencies
+        run: pnpm install --no-frozen-lockfile
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Production build
+        run: pnpm build
