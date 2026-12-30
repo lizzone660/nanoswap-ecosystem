@@ -69,7 +69,7 @@ contract NanoV3YieldAndSocialEngine is Ownable,ReentrancyGuard {
  // 2-3. Yield split ledger: principal and yield claims are separately accounted.
  function splitYield(uint256 id,uint128 principal,uint128 yieldAmount) external {Vault storage v=vaults[id];require(v.manager==msg.sender&&v.enabled&&principal>0,"MANAGER");IERC20(v.asset).safeTransferFrom(msg.sender,address(this),uint256(principal)+yieldAmount);v.totalAssets+=principal+yieldAmount;v.totalShares+=principal+yieldAmount;shares[id][msg.sender]+=principal+yieldAmount;}
  // 4. Permissionless Dutch auction with linearly declining WBNB price.
- function createLiquidationAuction(address asset,uint128 amount,uint128 startPrice,uint128 endPrice,uint64 duration) external returns(uint256 id){require(asset.code.length>0&&amount>0&&startPrice>=endPrice&&endPrice>0&&duration>0,"AUCTION");IERC20(asset).safeTransferFrom(msg.sender,address(this),amount);id=nextId++;auctions[id]=Auction(msg.sender,asset,amount,startPrice,endPrice,uint64(block.timestamp),duration,false);emit AuctionCreated(id,msg.sender,amount,startPrice,endPrice);}
+ function createLiquidationAuction(address asset,uint128 amount,uint128 startPrice,uint128 endPrice,uint64 duration) public returns(uint256 id){require(asset.code.length>0&&amount>0&&startPrice>=endPrice&&endPrice>0&&duration>0,"AUCTION");IERC20(asset).safeTransferFrom(msg.sender,address(this),amount);id=nextId++;auctions[id]=Auction(msg.sender,asset,amount,startPrice,endPrice,uint64(block.timestamp),duration,false);emit AuctionCreated(id,msg.sender,amount,startPrice,endPrice);}
  function auctionPrice(uint256 id) public view returns(uint256){Auction memory a=auctions[id];require(a.startAt>0,"AUCTION");uint256 elapsed=block.timestamp-a.startAt;if(elapsed>=a.duration)return a.endPrice;return uint256(a.startPrice)-(uint256(a.startPrice-a.endPrice)*elapsed/a.duration);}
  function takeAuction(uint256 id) external nonReentrant {Auction storage a=auctions[id];require(!a.settled&&a.startAt>0,"SETTLED");if(healthFactorLiquidation[id])require(healthFactorBps[a.seller]<BPS,"HEALTHY");uint256 price=auctionPrice(id);a.settled=true;IERC20(wbnb).safeTransferFrom(msg.sender,a.seller,price);IERC20(a.asset).safeTransfer(msg.sender,a.amount);emit AuctionFilled(id,msg.sender,price);}
  // 5. Fast-lane endpoint charges 5 bps (0.05%) to treasury.
@@ -111,7 +111,7 @@ contract NanoV3YieldAndSocialEngine is Ownable,ReentrancyGuard {
  }
  function compoundAlmYield(uint256 id) external returns(uint256 compounded) {
   Vault storage v=vaults[id];require(v.enabled&&v.totalShares>0,"VAULT");
-  compounded=accruedAlmYield[id];require(compounded>0,"NO_YIELD");accruedAlmYield[id]=0;
+  compounded=accruedAlmYield[id];require(compounded>0&&compounded<=type(uint128).max-uint256(v.totalAssets),"NO_YIELD");accruedAlmYield[id]=0;
   v.totalAssets+=uint128(compounded);
  }
  // Atomic leverage is delegated to an explicitly configured audited strategy adapter.
@@ -123,7 +123,9 @@ contract NanoV3YieldAndSocialEngine is Ownable,ReentrancyGuard {
   (bool ok,bytes memory out)=leverageAdapter.call(abi.encodeWithSignature("executeLoop(address,uint256,uint8)",wbnb,initialAmount,loops));
   require(ok&&out.length==64,"ADAPTER_CALL");(collateralValue,debtValue)=abi.decode(out,(uint256,uint256));
   require(debtValue>0&&collateralValue*BPS/debtValue>=12_000&&collateralValue<=initialAmount*5,"HEALTH_FACTOR");
-  uint256 received=IERC20(wbnb).balanceOf(address(this));require(received>=uint256(v.totalAssets)+collateralValue,"COLLATERAL_NOT_RETURNED");
+  require(collateralValue<=type(uint128).max-uint256(v.totalAssets),"COLLATERAL_SIZE");
+  uint256 beforeBalance=IERC20(wbnb).balanceOf(address(this));
+  require(beforeBalance>=collateralValue,"COLLATERAL_NOT_RETURNED");
   v.totalAssets+=uint128(collateralValue);
  }
  function rebalanceDeltaNeutral(uint256 id,int256 fundingDelta) external nonReentrant {
@@ -155,16 +157,20 @@ contract NanoV3YieldAndSocialEngine is Ownable,ReentrancyGuard {
   require(healthFactorBps[msg.sender]<BPS,"HEALTHY");id=createLiquidationAuction(asset,amount,startPrice,endPrice,duration);healthFactorLiquidation[id]=true;
  }
  function settleBuybackAuction(uint256 id) external nonReentrant {
-  BuybackAuction storage a=buybackAuctions[id];require(!a.settled&&a.deadline>0&&block.timestamp>=a.deadline,"BUYBACK");
+  BuybackAuction storage a=buybackAuctions[id];require(!a.settled&&a.deadline>0&&a.wbnbProceeds>0&&block.timestamp>=a.deadline,"BUYBACK");
   a.settled=true;IERC20(a.nano).safeTransfer(dead,a.nanoAmount);
   uint256 fee=uint256(a.wbnbProceeds)*SERVICE_FEE_BPS/BPS;
   if(fee>0){IERC20(wbnb).safeTransfer(treasury,fee);INanoV3YieldFeeSink(treasury).notifyFee(wbnb,fee);}
   IERC20(wbnb).safeTransfer(a.seller,uint256(a.wbnbProceeds)-fee);
  }
- function createBuybackAuction(address nano,uint128 nanoAmount,uint128 wbnbProceeds,uint64 deadlineAt) external nonReentrant returns(uint256 id) {
-  require(nano.code.length>0&&nanoAmount>0&&wbnbProceeds>0&&deadlineAt>block.timestamp,"BUYBACK");
-  IERC20(nano).safeTransferFrom(msg.sender,address(this),nanoAmount);IERC20(wbnb).safeTransferFrom(msg.sender,address(this),wbnbProceeds);
-  id=nextId++;buybackAuctions[id]=BuybackAuction(msg.sender,nano,nanoAmount,wbnbProceeds,deadlineAt,false);
+ function createBuybackAuction(address nano,uint128 nanoAmount,uint64 deadlineAt) external nonReentrant returns(uint256 id) {
+  require(nano.code.length>0&&nanoAmount>0&&deadlineAt>block.timestamp,"BUYBACK");
+  IERC20(nano).safeTransferFrom(msg.sender,address(this),nanoAmount);
+  id=nextId++;buybackAuctions[id]=BuybackAuction(msg.sender,nano,nanoAmount,0,deadlineAt,false);
+ }
+ function fundBuybackAuction(uint256 id,uint128 wbnbAmount) external nonReentrant {
+  BuybackAuction storage a=buybackAuctions[id];require(!a.settled&&a.deadline>block.timestamp&&wbnbAmount>0,"BUYBACK");
+  IERC20(wbnb).safeTransferFrom(msg.sender,address(this),wbnbAmount);a.wbnbProceeds+=wbnbAmount;
  }
  function completeBridgeEscrowWithAttestations(uint256 id,bytes[] calldata signatures) external nonReentrant {
   BridgeEscrow storage b=bridgeEscrows[id];require(!b.completed&&b.expiry>block.timestamp&&signatures.length>=2,"BRIDGE");
