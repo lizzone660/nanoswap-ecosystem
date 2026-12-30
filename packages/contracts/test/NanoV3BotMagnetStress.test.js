@@ -138,7 +138,8 @@ describe("NanoSwap V3 bot-magnet engine", function () {
     await usdt.connect(trader).approve(engine.target,ethers.parseEther("100"));
     await engine.connect(trader).depositAlm(id,ethers.parseEther("50"));
     await engine.connect(trader).recordAlmYield(id,ethers.parseEther("5"));
-    expect(await engine.compoundAlmYield(id)).to.equal(ethers.parseEther("5"));
+    expect(await engine.compoundAlmYield.staticCall(id)).to.equal(ethers.parseEther("5"));
+    await engine.compoundAlmYield(id);
     expect((await engine.vaults(id)).totalAssets).to.equal(ethers.parseEther("55"));
     await engine.connect(trader).mintPtYt(id,ethers.parseEther("10"));
     await engine.connect(trader).transferPt(id,mm.address,ethers.parseEther("10"));
