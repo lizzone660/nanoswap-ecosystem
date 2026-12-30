@@ -16,6 +16,7 @@ interface INanoMMPair {
  function getReserves() external view returns(uint112,uint112,uint32);
  function swapFeeBps() external view returns(uint16);
  function feeExempt(address) external view returns(bool);
+ function treasury() external view returns(address);
  function swap(address,uint256,address,address) external returns(uint256);
 }
 contract NanoMMVault is Ownable,ReentrancyGuard {
@@ -139,7 +140,7 @@ contract NanoMMVault is Ownable,ReentrancyGuard {
   require((ti==token0||ti==INanoMMPair(pair).token1())&&reserveIn>0&&reserveOut>0,"PAIR_RESERVES");
   uint256 pairBalance=IERC20(ti).balanceOf(pair);require(pairBalance>reserveIn,"NO_INPUT");
   uint256 actualIn=pairBalance-reserveIn;
-  uint256 feeBps=(ti==wbnb&&!INanoMMPair(pair).feeExempt(address(this)))?INanoMMPair(pair).swapFeeBps():0;
+  address feeAsset=ti;(bool feeAssetOk,bytes memory feeAssetData)=INanoMMPair(pair).treasury().staticcall(abi.encodeWithSignature("wbnb()"));if(feeAssetOk&&feeAssetData.length>=32)feeAsset=abi.decode(feeAssetData,(address));uint256 feeBps=(ti==feeAsset&&!INanoMMPair(pair).feeExempt(address(this)))?INanoMMPair(pair).swapFeeBps():0;
   uint256 fee=actualIn*feeBps/10_000;
   uint256 netIn=actualIn-fee;
   uint256 amountOut=netIn*reserveOut/(reserveIn+netIn);
