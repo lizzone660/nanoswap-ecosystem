@@ -14,8 +14,8 @@ const advance = async (seconds) => {
 async function main() {
   if (hre.network.name !== "localhost") throw new Error("Restricted to --network localhost.");
   const root = path.resolve(__dirname, "../../..");
-  const manifestPath = path.join(root, "frontend/src/config/deployedAddresses.json");
-  const dashboardEnvPath = path.resolve(root, "../../apps/admin-dashboard/.env.local");
+  const manifestPath = path.join(root, "packages/frontend/src/config/deployedAddresses.json");
+  const dashboardEnvPath = path.join(root, "apps/admin-dashboard/.env.local");
   if (!fs.existsSync(manifestPath)) throw new Error("Missing deployment manifest; run scripts/deployAll.js first.");
   const d = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
   if (!d.localMocks || !d.nano || !d.migrationController) throw new Error("Expected a local deployAll.js manifest.");
@@ -52,7 +52,8 @@ async function main() {
   const adminWbnbBefore = await wbnb.balanceOf(adminWallet);
   const mmWbnbBefore = await wbnb.balanceOf(await mmVault.getAddress());
   const treasuryWbnbBefore = await wbnb.balanceOf(d.treasury);
-  console.log("Starting 24-hour simulation; oracle USD/BNB:", ethers.formatUnits(await feed.latestAnswer(), 8));
+  const oracleRound = await feed.latestRoundData();
+  console.log("Starting 24-hour simulation; oracle USD/BNB:", ethers.formatUnits(oracleRound[1], 8));
 
   // Canonical $NANO: $136k reserve, $35k developer allocation, $101k price-neutral tri-DEX LP.
   const target = await migration.targetBnbWei();
