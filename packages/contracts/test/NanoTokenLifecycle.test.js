@@ -136,10 +136,10 @@ describe("NanoTokenLifecycle — Milestone 2.5", function () {
     expect(after).gt(before);
     expect(await controller.pendingCurveFees()).eq(0n);
     expect(await controller.quoteBuy(E("1"))).gt(0n);
-    expect(await controller.targetBnbWei()).eq(E("0.66"));
+    expect(await controller.targetBnbWei()).eq(E("1.36"));
   });
 
-  it("graduates from $66K into three equal $17K BNB / $17K NANO liquidity positions plus project funds and burns every LP", async () => {
+  it("graduates canonical NANO at $136K, pays $35K to the developer and seeds price-neutral $101K tri-DEX LP with all LP burned", async () => {
     const feed = await deploy("NanoMigrationMockPriceFeed", 8, 100000n * 100000000n);
     const token = await deploy("NanoToken", treasury.address, E("1"));
     const wbnb = await deploy("MockWBNB");
@@ -157,7 +157,13 @@ describe("NanoTokenLifecycle — Milestone 2.5", function () {
     await token.setMigrationController(await controller.getAddress());
     const target = await controller.targetBnbWei();
     const gross = target * 10000n / 9900n;
-    await controller.connect(buyer).buy(0, { value: gross });
+    const devBefore = await ethers.provider.getBalance(owner.address);
+    const tx = await controller.connect(buyer).buy(0, { value: gross });
+    const receipt = await tx.wait();
+    const gasCost = receipt.gasUsed * receipt.gasPrice;
+    const devAfter = await ethers.provider.getBalance(owner.address);
+    const expectedDevBnb = E("35000") * E("1") / E("100000");
+    expect(devAfter + gasCost - devBefore).eq(expectedDevBnb);
     expect(await controller.graduated()).eq(true);
     expect(await token.postMigrationEnabled()).eq(true);
     expect(await controller.marketReserve()).eq(E("1000000000"));
@@ -174,13 +180,22 @@ describe("NanoTokenLifecycle — Milestone 2.5", function () {
     expect(await vault.stabilizationRemaining()).eq(E("1000000000"));
     expect(await vault.rewardsRemaining()).eq(E("500000000"));
     expect(await token.balanceOf(vaultAddress)).eq(await vault.liquidityRemaining() + await vault.stabilizationRemaining() + await vault.rewardsRemaining());
-    expect(await controller.VENUE_BNB_USD()).eq(E("17000"));
-    expect(await controller.VENUE_NANO_USD()).eq(E("17000"));
+    expect(await controller.TARGET_USD()).eq(E("136000"));
+    expect(await controller.PROJECT_MANAGEMENT_USD()).eq(E("35000"));
+    expect(await controller.LIQUIDITY_GRADUATION_USD()).eq(E("101000"));
     for (const venue of venues) {
       const pairAddress = await venue.factory.getPair(await token.getAddress(), await wbnb.getAddress());
       expect(pairAddress).not.eq(ethers.ZeroAddress);
       const pair = await ethers.getContractAt("NanoDexPair", pairAddress);
       expect(await pair.balanceOf(DEAD)).gt(0);
+      const [reserve0, reserve1] = await pair.getReserves();
+      const tokenIs0 = (await pair.token0()).toLowerCase() === (await token.getAddress()).toLowerCase();
+      const tokenReserve = tokenIs0 ? reserve0 : reserve1;
+      const bnbReserve = tokenIs0 ? reserve1 : reserve0;
+      const lhs = tokenReserve * (await controller.virtualBnbReserve());
+      const rhs = bnbReserve * (await controller.virtualNanoReserve());
+      const delta = lhs > rhs ? lhs - rhs : rhs - lhs;
+      expect(delta).lte(await controller.virtualBnbReserve());
     }
 
     // Lift the NanoSwap spot price, then record a full hour of bounded five-minute TWAP samples.
