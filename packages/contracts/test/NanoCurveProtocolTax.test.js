@@ -60,7 +60,8 @@ describe("NanoCurveToken immutable protocol DEX tax", function () {
     const beforeCreator = await ctx.token.balanceOf(ctx.creator.address);
     await pair.swap(wbnbAddress, amountOut, buyer.address, buyer.address);
     const tax = amountOut * 80n / 10000n;
-    const primaryOnly = (await ctx.token.activeDexPairCount()) >= 3 &&
+    const activeDexPairCount = await ctx.token.activeDexPairCount();
+    const primaryOnly = (activeDexPairCount === 1n || activeDexPairCount >= 3n) &&
       (await pair.getAddress()).toLowerCase() === (await ctx.token.primaryDexPair()).toLowerCase();
     const creatorShare = primaryOnly ? 0n : tax / 2n;
     const treasuryShare = tax - creatorShare;
@@ -69,7 +70,7 @@ describe("NanoCurveToken immutable protocol DEX tax", function () {
     expect(await ctx.token.balanceOf(ctx.creator.address) - beforeCreator).eq(creatorShare);
   }
 
-  it("enforces the 80-bps baseline when creator buy and sell tax are both zero", async function () {
+  it("enforces the 80-bps baseline and routes 100% to the only primary DEX treasury", async function () {
     const ctx = await fixture(1);
     expect(await ctx.token.protocolTaxBps()).eq(80n);
     expect(await ctx.token.buyTaxBps()).eq(0n);
