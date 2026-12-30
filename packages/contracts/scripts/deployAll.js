@@ -33,8 +33,7 @@ async function main(){
  const nanoAdapter=await Adapter.deploy(await nanoRouter.getAddress(),await nano.getAddress(),wbnb,await treasury.getAddress(),true);await nanoAdapter.waitForDeployment();
  const pancakeAdapter=await Adapter.deploy(pancake,await nano.getAddress(),wbnb,await treasury.getAddress(),local);await pancakeAdapter.waitForDeployment();
  const biswapAdapter=await Adapter.deploy(biswap,await nano.getAddress(),wbnb,await treasury.getAddress(),local);await biswapAdapter.waitForDeployment();
- await (await treasury.configureValuation(await nanoRouter.getAddress(),wbnb,100)).wait();
- await (await treasury.configureAdapters(await nanoAdapter.getAddress(),await pancakeAdapter.getAddress(),await biswapAdapter.getAddress())).wait();
+ await (await treasury.configureSettlement(wbnb,await nanoRouter.getAddress(),feed,100,86400)).wait();
  await (await factory.setStablecoin(usdt,true)).wait();
  if(usdc)await (await factory.setStablecoin(usdc,true)).wait();
  const pairs={};
@@ -77,7 +76,7 @@ async function main(){
  await (await commerceB2BV2.setReporter(deployer.address,true)).wait();
  await (await rebateHub.setRewardReserveSource(migration.target)).wait();
  await (await migration.setRewardsHub(rebateHub.target)).wait();
- await (await treasury.setMMVault(mmVault.target)).wait();
+ await (await treasury.configureBuckets(mmVault.target,await migration.marketReserveVault(),rebateHub.target,env.NANO_KEEPER_GAS_RESERVE_ADDRESS?ethers.getAddress(env.NANO_KEEPER_GAS_RESERVE_ADDRESS):deployer.address)).wait();
  await (await migration.setMMVault(mmVault.target)).wait();
  await (await nano.setTaxExemptBatch([rebateHub.target,mmVault.target],true)).wait();
  await (await factory.setPairFeeExempt(pairs.nanoWbnb,mmVault.target,true)).wait();
