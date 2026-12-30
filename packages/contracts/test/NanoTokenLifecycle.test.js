@@ -214,10 +214,10 @@ describe("NanoTokenLifecycle — Milestone 2.5", function () {
       await controller.recordTwapObservation();
     }
     expect(await controller.twapPrice()).gt(0);
-    const devBefore = await ethers.provider.getBalance(owner.address);
+    const stabilizationDevBefore = await ethers.provider.getBalance(owner.address);
     await controller.stabilizeMarket();
-    const devAfter = await ethers.provider.getBalance(owner.address);
-    expect(devAfter).gt(devBefore);
+    const stabilizationDevAfter = await ethers.provider.getBalance(owner.address);
+    expect(stabilizationDevAfter).gt(stabilizationDevBefore);
   });
 
 });
