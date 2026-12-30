@@ -84,11 +84,12 @@ it("wraps native BNB into WBNB and accrues a normalized 50/50 ledger",async()=>{
   await tr.configureSettlement(await w.getAddress(),await router.getAddress(),await feed.getAddress(),100,86400);
   await tr.configureBuckets(alice.address,bob.address,treasurySigner.address,owner.address);
   await owner.sendTransaction({to:await tr.getAddress(),value:E("1")});
-  expect(await w.balanceOf(await tr.getAddress())).eq(E("1"));
+  expect(await w.balanceOf(await tr.getAddress())).eq(E("0.5"));
   expect(await tr.devAccruedWbnb()).eq(E("0.5"));
-  expect(await tr.ecosystemAccruedWbnb()).eq(E("0.5"));
+  expect(await tr.ecosystemAccruedWbnb()).eq(0n);
   expect(await tr.devAccruedUsdE8()).eq(100000000000n);
-  expect(await tr.ecosystemAccruedUsdE8()).eq(100000000000n);
+  expect(await tr.ecosystemAccruedUsdE8()).eq(0n);
+  expect(await w.balanceOf(alice.address)).eq(E("0.125"));
 });
 it("rejects manual dev claims from callers other than NANO_ADMIN_PROFIT_WALLET",async()=>{
   const w=await deployMock("MockWBNB"),u=await deployMock("MockERC20","USDT","USDT",18),n=await deployMock("MockERC20","NANO","NANO",18);
@@ -138,8 +139,9 @@ it("swaps ERC-20 protocol tax into WBNB and credits the observed output 50/50",a
  const assetAddress=await asset.getAddress();await ethers.provider.send("hardhat_setBalance",[assetAddress,"0x1000000000000000000"]);await ethers.provider.send("hardhat_impersonateAccount",[assetAddress]);
  const assetSigner=await ethers.getSigner(assetAddress);await tr.connect(assetSigner).creditERC20Fee(assetAddress,E("100"));
  await ethers.provider.send("hardhat_stopImpersonatingAccount",[assetAddress]);
- expect(await tr.devAccruedWbnb()).eq(E("0.5"));expect(await tr.ecosystemAccruedWbnb()).eq(E("0.5"));
- expect(await w.balanceOf(await tr.getAddress())).eq(E("1"));
+ expect(await tr.devAccruedWbnb()).eq(E("0.5"));expect(await tr.ecosystemAccruedWbnb()).eq(0n);
+ expect(await w.balanceOf(await tr.getAddress())).eq(E("0.5"));
+ expect(await w.balanceOf(alice.address)).eq(E("0.125"));
 });
 it("falls back to the NanoDexRouter quote when the Chainlink round is stale",async()=>{
  const w=await deployMock("MockWBNB"),u=await deployMock("MockERC20","USDT","USDT",18),n=await deployMock("MockERC20","NANO","NANO",18);
@@ -152,7 +154,8 @@ it("falls back to the NanoDexRouter quote when the Chainlink round is stale",asy
  await feed.setUpdatedAt(now-3600);
  await owner.sendTransaction({to:await tr.getAddress(),value:E("1")});
  expect(await tr.devAccruedUsdE8()).eq(100000000000n);
- expect(await tr.ecosystemAccruedUsdE8()).eq(100000000000n);
+ expect(await tr.ecosystemAccruedUsdE8()).eq(0n);
+ expect(await w.balanceOf(alice.address)).eq(E("0.125"));
 });
 it("reverts ERC-20 conversion when actual WBNB output violates minAmountOut slippage guard",async()=>{
  const w=await deployMock("MockWBNB"),u=await deployMock("MockERC20","USDT","USDT",18),n=await deployMock("MockERC20","NANO","NANO",18),asset=await deployMock("MockERC20","FEE","FEE",18);
