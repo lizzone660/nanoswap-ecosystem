@@ -129,6 +129,106 @@ describe("NanoSwap V3 bot-magnet engine", function () {
     expect(await usdt.balanceOf(mm.address)).to.be.gt(0);
   });
 
+  it("compounds ALM yield and transfers paired PT/YT claims before redemption",async function(){
+    const {trader,mm,wbnb,usdt,treasury,deploy}=await fixture();
+    const engine=await deploy("NanoV3YieldAndSocialEngine",wbnb.target,usdt.target,treasury.target,"0x000000000000000000000000000000000000dEaD");
+    await usdt.mint(trader.address,ethers.parseEther("100"));
+    const id=await engine.connect(trader).createAlmVault.staticCall(usdt.target);
+    await engine.connect(trader).createAlmVault(usdt.target);
+    await usdt.connect(trader).approve(engine.target,ethers.parseEther("100"));
+    await engine.connect(trader).depositAlm(id,ethers.parseEther("50"));
+    await engine.connect(trader).recordAlmYield(id,ethers.parseEther("5"));
+    expect(await engine.compoundAlmYield(id)).to.equal(ethers.parseEther("5"));
+    expect((await engine.vaults(id)).totalAssets).to.equal(ethers.parseEther("55"));
+    await engine.connect(trader).mintPtYt(id,ethers.parseEther("10"));
+    await engine.connect(trader).transferPt(id,mm.address,ethers.parseEther("10"));
+    await engine.connect(trader).transferYt(id,mm.address,ethers.parseEther("10"));
+    const before=await usdt.balanceOf(mm.address);
+    await engine.connect(mm).redeemPtYt(id,ethers.parseEther("10"));
+    expect(await usdt.balanceOf(mm.address)).to.equal(before+ethers.parseEther("10"));
+  });
+
+  it("enforces the delta-neutral funding ledger and health-factor liquidation eligibility",async function(){
+    const {owner,trader,wbnb,usdt,treasury,deploy}=await fixture();
+    const engine=await deploy("NanoV3YieldAndSocialEngine",wbnb.target,usdt.target,treasury.target,"0x000000000000000000000000000000000000dEaD");
+    const id=await engine.createAlmVault.staticCall(wbnb.target);await engine.createAlmVault(wbnb.target);
+    await wbnb.transfer(trader.address,ethers.parseEther("1"));
+    await wbnb.connect(trader).approve(engine.target,ethers.parseEther("1"));
+    await engine.connect(trader).depositAlm(id,ethers.parseEther("0.1"));
+    await engine.connect(trader).rebalanceDeltaNeutral(id,ethers.parseEther("0.05"));
+    expect(await engine.deltaNeutralFunding(id)).to.equal(ethers.parseEther("0.05"));
+    await engine.setAccountHealthFactor(trader.address,8000);
+    await usdt.mint(trader.address,ethers.parseEther("10"));
+    await usdt.connect(trader).approve(engine.target,ethers.parseEther("10"));
+    const auction=await engine.connect(trader).createHealthFactorLiquidationAuction.staticCall(usdt.target,ethers.parseEther("5"),ethers.parseEther("0.01"),ethers.parseEther("0.005"),600);
+    await engine.connect(trader).createHealthFactorLiquidationAuction(usdt.target,ethers.parseEther("5"),ethers.parseEther("0.01"),ethers.parseEther("0.005"),600);
+    expect(await engine.healthFactorLiquidation(auction)).to.equal(true);
+    await engine.setAccountHealthFactor(trader.address,12000);
+    await wbnb.approve(engine.target,ethers.parseEther("0.02"));
+    await expect(engine.takeAuction(auction)).to.be.revertedWith("HEALTHY");
+  });
+
+  it("requires two distinct EIP-712 relayer attestations for bridge escrow release",async function(){
+    const {owner,trader,mm,liquidity,wbnb,usdt,treasury,deploy}=await fixture();
+    const engine=await deploy("NanoV3YieldAndSocialEngine",wbnb.target,usdt.target,treasury.target,"0x000000000000000000000000000000000000dEaD");
+    await usdt.mint(trader.address,ethers.parseEther("20"));
+    await usdt.connect(trader).approve(engine.target,ethers.parseEther("20"));
+    const expiry=BigInt((await ethers.provider.getBlock("latest")).timestamp+3600);
+    const destination=ethers.id("destination-chain");
+    const id=await engine.connect(trader).createBridgeEscrow.staticCall(mm.address,destination,usdt.target,ethers.parseEther("10"),expiry);
+    await engine.connect(trader).createBridgeEscrow(mm.address,destination,usdt.target,ethers.parseEther("10"),expiry);
+    await engine.setRelayer(mm.address,true);await engine.setRelayer(liquidity.address,true);
+    const domain={name:"NanoSwap V3 Bridge",version:"1",chainId:(await ethers.provider.getNetwork()).chainId,verifyingContract:engine.target};
+    const types={BridgeRelease:[
+      {name:"escrowId",type:"uint256"},{name:"sender",type:"address"},{name:"recipient",type:"address"},
+      {name:"destination",type:"bytes32"},{name:"asset",type:"address"},{name:"amount",type:"uint128"},
+      {name:"expiry",type:"uint64"},{name:"chainId",type:"uint256"},{name:"verifyingContract",type:"address"}
+    ]};
+    const value={escrowId:id,sender:trader.address,recipient:mm.address,destination,asset:usdt.target,amount:ethers.parseEther("10"),expiry,chainId:(await ethers.provider.getNetwork()).chainId,verifyingContract:engine.target};
+    const signed=[{address:mm.address,signature:await mm.signTypedData(domain,types,value)},{address:liquidity.address,signature:await liquidity.signTypedData(domain,types,value)}].sort((a,b)=>a.address.toLowerCase().localeCompare(b.address.toLowerCase()));
+    const before=await usdt.balanceOf(mm.address);
+    await engine.completeBridgeEscrowWithAttestations(id,signed.map(x=>x.signature));
+    expect(await usdt.balanceOf(mm.address)).to.equal(before+ethers.parseEther("10"));
+  });
+
+  it("settles a funded buyback auction permissionlessly and burns the purchased token",async function(){
+    const {owner,trader,wbnb,usdt,treasury,deploy}=await fixture();
+    const dead="0x000000000000000000000000000000000000dEaD";
+    const engine=await deploy("NanoV3YieldAndSocialEngine",wbnb.target,usdt.target,treasury.target,dead);
+    await usdt.mint(trader.address,ethers.parseEther("100"));
+    await usdt.connect(trader).approve(engine.target,ethers.parseEther("20"));
+    const deadline=BigInt((await ethers.provider.getBlock("latest")).timestamp+120);
+    const id=await engine.connect(trader).createBuybackAuction.staticCall(usdt.target,ethers.parseEther("10"),deadline);
+    await engine.connect(trader).createBuybackAuction(usdt.target,ethers.parseEther("10"),deadline);
+    await wbnb.approve(engine.target,ethers.parseEther("1"));
+    await engine.fundBuybackAuction(id,ethers.parseEther("1"));
+    await ethers.provider.send("evm_increaseTime",[120]);await ethers.provider.send("evm_mine",[]);
+    await engine.connect(owner).settleBuybackAuction(id);
+    expect(await usdt.balanceOf(dead)).to.equal(ethers.parseEther("10"));
+    expect(await treasury.devAccruedWbnb()).to.equal(ethers.parseEther("0.00025"));
+  });
+
+  it("verifies an EIP-712 RFQ maker signature, solver minimum output and replay nonce",async function(){
+    const {owner,trader,wbnb,usdt,treasury,deploy}=await fixture();
+    const rfq=await deploy("NanoV3DerivativesAndIntents",wbnb.target,treasury.target,owner.address);
+    await usdt.mint(trader.address,ethers.parseEther("20"));
+    await usdt.connect(trader).approve(rfq.target,ethers.parseEther("10"));
+    await wbnb.approve(rfq.target,ethers.parseEther("2"));
+    const deadline=BigInt((await ethers.provider.getBlock("latest")).timestamp+600);
+    const chainId=(await ethers.provider.getNetwork()).chainId;
+    const domain={name:"NanoSwap V3 RFQ",version:"1",chainId,verifyingContract:rfq.target};
+    const types={RfqIntent:[
+      {name:"maker",type:"address"},{name:"tokenIn",type:"address"},{name:"tokenOut",type:"address"},
+      {name:"amountIn",type:"uint128"},{name:"minOut",type:"uint128"},{name:"minSolverOut",type:"uint128"},
+      {name:"nonce",type:"uint256"},{name:"deadline",type:"uint256"},{name:"chainId",type:"uint256"},{name:"verifyingContract",type:"address"}
+    ]};
+    const value={maker:trader.address,tokenIn:usdt.target,tokenOut:wbnb.target,amountIn:ethers.parseEther("10"),minOut:ethers.parseEther("0.9"),minSolverOut:ethers.parseEther("1"),nonce:7,deadline,chainId,verifyingContract:rfq.target};
+    const sig=await trader.signTypedData(domain,types,value);
+    await rfq.fillSignedRfqIntent(trader.address,usdt.target,wbnb.target,value.amountIn,value.minOut,value.minSolverOut,7,deadline,sig,ethers.parseEther("1.1"));
+    expect(await rfq.usedNonces(trader.address,7)).to.equal(true);
+    await expect(rfq.fillSignedRfqIntent(trader.address,usdt.target,wbnb.target,value.amountIn,value.minOut,value.minSolverOut,7,deadline,sig,ethers.parseEther("1.1"))).to.be.revertedWith("RFQ_QUOTE");
+  });
+
   it("supports batched calls atomically and rejects unauthorized dynamic-fee hooks",async function(){
     const {owner,pool,id}=await fixture();
     await expect(pool.setDynamicFee(id,100)).to.be.revertedWith("HOOK_ONLY");
