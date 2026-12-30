@@ -47,6 +47,8 @@ async function main() {
   const migration = await at("NanoMigrationController", d.migrationController);
   const launchpad = await at("NanoLaunchpad", d.launchpad);
   const mmVault = await at("NanoMMVault", d.ecosystem.mmVault);
+  const usdt = await at("MockERC20", d.external.usdt);
+  const usdtTreasuryBefore = await usdt.balanceOf(d.treasury);
   const startTimestamp = (await ethers.provider.getBlock("latest")).timestamp;
   const adminWallet = d.external.adminProfitWallet || d.deployer;
   const adminWbnbBefore = await wbnb.balanceOf(adminWallet);
@@ -126,7 +128,6 @@ async function main() {
   }
 
   // Exercise DeFi, SocialFi and Commerce fee inflows using locally minted USDT.
-  const usdt = await at("MockERC20", d.external.usdt);
   const decimals = Number(await usdt.decimals());
   const usd = (n) => BigInt(n) * (10n ** BigInt(decimals));
   for (const user of users) await (await usdt.connect(admin).mint(await user.getAddress(), usd(1000))).wait();
@@ -155,6 +156,7 @@ async function main() {
   await advance(3600);
   await (await treasury.connect(users[1]).checkAndSweep()).wait();
 
+  const v2UsdtFees = (await usdt.balanceOf(d.treasury)) - usdtTreasuryBefore;
   const elapsed = (await ethers.provider.getBlock("latest")).timestamp - startTimestamp;
   if (elapsed < 86400) await advance(86400 - elapsed);
   const devEvents = await treasury.queryFilter(treasury.filters.DevPaid());
@@ -171,13 +173,14 @@ async function main() {
   console.log("Public launches:", (await launchpad.totalCreated()).toString(), "(50 promo / 150 paid)");
   console.log("Paid curve fees (estimated from executed inputs):", ethers.formatEther(paidCurveFees), "BNB");
   console.log("Paid migration fees:", ethers.formatEther(paidMigrationFees), "BNB ($7,500 at local $2,000/BNB oracle)");
-  console.log("Canonical $NANO: $136k target / $35k dev / $101k price-neutral tri-DEX LP");
+  const canonicalDeveloperBnb = E("35000") * E("1") / oraclePriceE18;
+  console.log("Canonical $NANO: $136k target / $35k dev (" + ethers.formatEther(canonicalDeveloperBnb) + " BNB) / $101k price-neutral tri-DEX LP (" + ethers.formatEther(target - canonicalDeveloperBnb) + " BNB)");
   console.log("Automatic developer payouts:", autoDev.length, "events;", ethers.formatEther(autoDevTotal), "WBNB total");
   console.log("Ecosystem auto-sweeps:", sweepEvents.length, "events;", ethers.formatEther(sweepTotal), "WBNB total");
   console.log("NanoMMVault allocation:", ethers.formatEther(mmDelta), "WBNB");
   console.log("Admin WBNB balance delta:", ethers.formatEther(adminDelta));
   console.log("Treasury WBNB balance delta:", ethers.formatEther(treasuryDelta));
-  console.log("V2 fee paths exercised: DeFi MEV bid, SocialFi launch, Commerce reputation SBT.");
+  console.log("V2 USDT fee inflows:", ethers.formatUnits(v2UsdtFees, decimals), "USDT (DeFi MEV, SocialFi launches, Commerce SBTs).");
   console.log("Dashboard .env.local:", dashboardEnvPath);
   console.log("=======================================================");
 }
