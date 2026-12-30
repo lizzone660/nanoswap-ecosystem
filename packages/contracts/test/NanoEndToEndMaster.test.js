@@ -268,13 +268,13 @@ it("caps swapback at 0.25% of pool reserve and rejects invalid pairs, over-impac
   });
 
   describe("E. Promo launchpad #1â#201 boundary and creator suite", function () {
-    it("enforces free promo economics through index 200 and paid economics from index 201", async function () {
+    it("enforces free promo economics through index 50 and paid economics from index 51", async function () {
       const feed = await deploy("MockPriceFeed", 8, 200000000000n);
       const sink = await deploy("MockFeeSink");
       const launch = await deploy("NanoLaunchpad", await sink.getAddress(), await feed.getAddress(), [owner.address, alice.address, bob.address]);
   const curveTokenDeployer0 = await deploy("NanoCurveTokenDeployer");
   await launch.setTokenDeployer(await curveTokenDeployer0.getAddress());
-      expect(await launch.PROMO_COUNT()).eq(200n);
+      expect(await launch.PROMO_COUNT()).eq(50n);
       expect(await launch.FREE_PER_WALLET()).eq(2n);
       expect(await launch.curveFeeBpsForIndex(1)).eq(0n);
       expect(await launch.curveFeeBpsForIndex(200)).eq(0n);
