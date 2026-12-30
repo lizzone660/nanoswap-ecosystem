@@ -102,7 +102,7 @@ describe("NanoHeavyStressSmoke — balanced 100B supply and tri-DEX economics", 
     const devAfter = await ethers.provider.getBalance(owner.address);
     const graduationBuyValue = target * 10000n / 9900n;
     const graduationCurveFee = graduationBuyValue / 100n;
-    const developerCurveFee = graduationCurveFee * 70n / 100n;
+    const developerCurveFee = graduationCurveFee - (graduationCurveFee * 30n / 100n);
     expect(devAfter - devBefore).eq(E("0.35") + developerCurveFee);
     expect(await controller.graduated()).eq(true);
     expect(await nano.postMigrationEnabled()).eq(true);
