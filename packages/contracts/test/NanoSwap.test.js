@@ -82,6 +82,7 @@ it("wraps native BNB into WBNB and accrues a normalized 50/50 ledger",async()=>{
   const router=await deployMock("NanoDexRouter",await factory.getAddress(),await w.getAddress());
   const tr=await deployMock("NanoTreasurySplitter",admin.address,await n.getAddress(),await u.getAddress());
   await tr.configureSettlement(await w.getAddress(),await router.getAddress(),await feed.getAddress(),100,86400);
+  await tr.configureBuckets(alice.address,bob.address,treasurySigner.address,owner.address);
   await owner.sendTransaction({to:await tr.getAddress(),value:E("1")});
   expect(await w.balanceOf(await tr.getAddress())).eq(E("1"));
   expect(await tr.devAccruedWbnb()).eq(E("0.5"));
@@ -131,6 +132,7 @@ it("swaps ERC-20 protocol tax into WBNB and credits the observed output 50/50",a
  const feed=await deployMock("MockPriceFeed",8,200000000000n),router=await deployMock("MockTreasuryRouter",await w.getAddress());
  const tr=await deployMock("NanoTreasurySplitter",admin.address,await n.getAddress(),await u.getAddress());
  await tr.configureSettlement(await w.getAddress(),await router.getAddress(),await feed.getAddress(),100,86400);
+ await tr.configureBuckets(alice.address,bob.address,treasurySigner.address,owner.address);
  await w.deposit({value:E("1")});await w.transfer(await router.getAddress(),E("1"));
  await router.setQuote(E("1"),E("1"));await asset.transfer(await tr.getAddress(),E("100"));
  const assetAddress=await asset.getAddress();await ethers.provider.send("hardhat_setBalance",[assetAddress,"0x1000000000000000000"]);await ethers.provider.send("hardhat_impersonateAccount",[assetAddress]);
@@ -146,6 +148,7 @@ it("falls back to the NanoDexRouter quote when the Chainlink round is stale",asy
  await router.setQuote(E("2000"),E("0"));
  const tr=await deployMock("NanoTreasurySplitter",admin.address,await n.getAddress(),await u.getAddress());
  await tr.configureSettlement(await w.getAddress(),await router.getAddress(),await feed.getAddress(),100,60);
+ await tr.configureBuckets(alice.address,bob.address,treasurySigner.address,owner.address);
  await feed.setUpdatedAt(now-3600);
  await owner.sendTransaction({to:await tr.getAddress(),value:E("1")});
  expect(await tr.devAccruedUsdE8()).eq(100000000000n);
