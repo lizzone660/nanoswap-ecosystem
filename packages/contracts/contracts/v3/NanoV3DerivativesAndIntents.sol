@@ -63,7 +63,7 @@ contract NanoV3DerivativesAndIntents is Ownable,ReentrancyGuard {
   require(maker!=address(0)&&tokenIn!=address(0)&&tokenOut!=address(0)&&amountIn>0&&block.timestamp<=deadline,"RFQ_EXPIRED");
   require(!usedNonces[maker][nonce]&&solverOut>=minOut&&solverOut>=minSolverOut,"RFQ_QUOTE");
   bytes32 structHash=keccak256(abi.encode(RFQ_TYPEHASH,maker,tokenIn,tokenOut,amountIn,minOut,minSolverOut,nonce,deadline,block.chainid,address(this)));
-  bytes32 digest=keccak256(abi.encodePacked("\\x19\\x01",DOMAIN_SEPARATOR,structHash));
+  bytes32 digest=keccak256(abi.encodePacked("\x19\x01",DOMAIN_SEPARATOR,structHash));
   require(digest.recover(signature)==maker,"RFQ_SIGNATURE");
   usedNonces[maker][nonce]=true;
   IERC20(tokenIn).safeTransferFrom(maker,msg.sender,amountIn);
