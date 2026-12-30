@@ -81,6 +81,7 @@ describe("NanoSwap V3 bot-magnet engine", function () {
     await wbnb.connect(trader).approve(derivatives.target,ethers.parseEther("1"));
     await derivatives.connect(trader).buyCoveredOption(1);
     await derivatives.setOptionSettlementPrice(usdt.target,ethers.parseEther("0.002"));
+    await ethers.provider.send("evm_increaseTime",[300]);await ethers.provider.send("evm_mine",[]);
     await derivatives.connect(trader).exerciseCoveredOption(1);
     expect(await usdt.balanceOf(trader.address)).to.equal(ethers.parseEther("10"));
     expect(await treasury.devAccruedWbnb()).to.be.gt(0);
