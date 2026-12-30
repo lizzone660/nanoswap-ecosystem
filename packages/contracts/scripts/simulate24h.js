@@ -134,7 +134,7 @@ async function main() {
     const gross = requiredNet + (requiredNet * feeBps) / (10000n - feeBps);
     paidCurveFees += gross * bps / 10000n;
     paidMigrationFees += migrationFee;
-    await (await curve.connect(users[(item.index - 1) % users.length]).buy(0, { value: gross })).wait();
+    await (await curve.connect(users[(item.index - 1) % users.length]).buyFor(d.treasury, 0, { value: gross })).wait(); // treasury is wallet-exempt for controlled graduation-fill inventory
     if (!(await curve.graduated())) throw new Error("Paid curve failed to graduate at index " + item.index);
     if (item.index % 10 === 0) await advance(120);
   }
