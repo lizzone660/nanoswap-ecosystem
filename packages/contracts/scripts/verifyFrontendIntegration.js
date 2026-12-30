@@ -78,7 +78,7 @@ for (const [label, base] of [["website", websiteRoot], ["admin", adminRoot]]) {
   for (const file of fs.readdirSync(abiDir).filter((f) => f.endsWith(".ts"))) {
     abiFiles++;
     const source = fs.readFileSync(path.join(abiDir, file), "utf8");
-    const re = /export\s+const\s+(\w+)\s*=\s*(\[[\s\S]*?\]);/g;
+    const re = /export\s+const\s+(\w+)\s*=\s*(\[[\s\S]*?\])\s*(?:as\s+const\s*)?;/g;
     let match;
     while ((match = re.exec(source))) {
       let fragments;
