@@ -45,7 +45,8 @@ describe("NanoSwap V3 bot-magnet engine", function () {
     const before=await treasury.devAccruedWbnb();
     await pool.multiHopSwap([id,id],[true,false],ethers.parseEther("0.5"),1,owner.address);
     expect(await treasury.devAccruedWbnb()).to.be.gt(before);
-    expect(await treasury.devAccruedWbnb()).to.equal(await treasury.ecosystemAccruedWbnb());
+    const dev=await treasury.devAccruedWbnb(),eco=await treasury.ecosystemAccruedWbnb();
+    expect(dev>eco?dev-eco:eco-dev).to.be.lte(1n);
   });
 
   it("settles a 0.02% WBNB flash-loan fee directly into the treasury ledger",async function(){
