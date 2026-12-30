@@ -17,6 +17,7 @@ const wbnbAddress=deployment.external?.wbnb||ZERO;
 const tvlHolders=useMemo(()=>Array.from(new Set([deployment.treasury,deployment.marketReserveVault,deployment.ecosystem?.mmVault,deployment.ecosystem?.rebateAndAsiaHub,deployment.v2?.defiVaults,deployment.v2?.socialFi,deployment.v2?.commerceB2B,...Object.values(deployment.pairs||{}),...curves].filter((x):x is Address=>!!x&&x!==ZERO))),[deployment,curves]);
 const tvlBalances=useReadContracts({contracts:tvlHolders.map(holder=>({address:wbnbAddress,abi:erc20Abi,functionName:"balanceOf" as const,args:[holder]})),query:{enabled:!!deployment.external?.wbnb&&tvlHolders.length>0,refetchInterval:15000}});
 const usdtAddress=deployment.external?.usdt||ZERO;
+const usdtDecimals=useReadContract({address:usdtAddress,abi:erc20Abi,functionName:"decimals",query:{enabled:!!deployment.external?.usdt,refetchInterval:300000}});
 const usdtBalances=useReadContracts({contracts:tvlHolders.map(holder=>({address:usdtAddress,abi:erc20Abi,functionName:"balanceOf" as const,args:[holder]})),query:{enabled:!!deployment.external?.usdt&&tvlHolders.length>0,refetchInterval:15000}});
 useEffect(()=>{if(!client||curves.length===0){setNativeCurveBnb(0n);return;}let active=true;const refresh=async()=>{try{const balances=await Promise.all(curves.map(curve=>client.getBalance({address:curve})));if(active)setNativeCurveBnb(balances.reduce((sum,value)=>sum+value,0n));}catch{if(active)setNativeCurveBnb(0n);}};void refresh();const stop=client.watchBlockNumber({onBlockNumber:()=>{void refresh();}});return()=>{active=false;stop();};},[client,curves]);
 const priceFeedAddress=deployment.external?.priceFeed||ZERO;
@@ -26,7 +27,7 @@ const totalWbnb=useMemo(()=>((tvlBalances.data?.reduce((sum,item)=>sum+(item.sta
 const totalUsdt=useMemo(()=>usdtBalances.data?.reduce((sum,item)=>sum+(item.status==="success"&&typeof item.result==="bigint"?item.result:0n),0n)||0n,[usdtBalances.data]);
 const priceTuple=feedRound.data as readonly [bigint,bigint,bigint,bigint,bigint]|undefined;
 const bnbUsdPrice=priceTuple&&priceTuple[1]>0n?Number(formatUnits(priceTuple[1],Number(feedDecimals.data??8))):undefined;
-const tvlUsd=bnbUsdPrice===undefined?undefined:Number(formatUnits(totalWbnb,18))*bnbUsdPrice+Number(formatUnits(totalUsdt,6));
+const tvlUsd=bnbUsdPrice===undefined?undefined:Number(formatUnits(totalWbnb,18))*bnbUsdPrice+Number(formatUnits(totalUsdt,Number(usdtDecimals.data??18)));
 const tvlLabel=tvlUsd===undefined?"—":new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",maximumFractionDigits:0}).format(tvlUsd);
 
 useEffect(()=>{if(!client||!deployment.treasury)return;const unwatch=client.watchContractEvent({address:deployment.treasury,abi:treasuryAbi,onLogs:logs=>setEvents(old=>[...logs.map(l=>({title:l.eventName||"Treasury event",detail:l.transactionHash.slice(0,14)+"…",time:new Date().toLocaleTimeString()})),...old].slice(0,40))});return()=>unwatch();},[client,deployment.treasury]);
