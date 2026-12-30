@@ -274,7 +274,8 @@ describe("NanoSwap V3 bot-magnet engine", function () {
     await engine.connect(trader).depositAlm(vault,ethers.parseEther("5"));
     await usdt.connect(trader).approve(engine.target,ethers.parseEther("2"));
     await engine.connect(trader).recordAlmYield(vault,ethers.parseEther("2"));
-    expect(await adapter.compoundAlmYield(vault)).to.equal(ethers.parseEther("2"));
+    expect(await adapter.compoundAlmYield.staticCall(vault)).to.equal(ethers.parseEther("2"));
+    await adapter.compoundAlmYield(vault);
   });
 
   it("funds and adjusts an oracle-priced opposing perp hedge through the adapter role",async function(){
