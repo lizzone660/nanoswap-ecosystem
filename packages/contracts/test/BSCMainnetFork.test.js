@@ -41,7 +41,7 @@ describe("BSCMainnetFork — real BSC dependencies, deployment gas and end-to-en
         if (!code || code === "0x") throw new Error(`${label} has no bytecode on target RPC`);
       }
       await probe.destroy();
-      await hre.network.provider.send("hardhat_reset", [{ forking: { jsonRpcUrl: rpcUrl, ...(process.env.BSC_FORK_BLOCK ? { blockNumber: Number(process.env.BSC_FORK_BLOCK) } : {}) } }]);
+      // CI has already started the local node with --fork; do not reset and fetch the same BSC state twice.
       const forkNetwork = await ethers.provider.getNetwork();
       if (forkNetwork.chainId !== 56n) throw new Error(`Hardhat fork chainId ${forkNetwork.chainId}, expected 56`);
     } catch (error) {
