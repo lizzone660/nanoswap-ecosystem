@@ -59,9 +59,27 @@ describe("BSCMainnetFork — real BSC dependencies, deployment gas and end-to-en
 
   it("deploys the production configuration, verifies all runtime code, and reports exact deployment + wiring gas in BNB", async function () {
     const before = await ethers.provider.getBalance(deployer.address);
+    const startBlock = await ethers.provider.getBlockNumber();
     out = await deployAll();
+    const endBlock = await ethers.provider.getBlockNumber();
     const after = await ethers.provider.getBalance(deployer.address);
-    const gasCostWei = before - after;
+    const balanceDeltaWei = before - after;
+    let gasCostWei = 0n;
+    let gasUsed = 0n;
+    let transactionCount = 0;
+    for (let blockNumber = startBlock + 1; blockNumber <= endBlock; blockNumber++) {
+      const block = await ethers.provider.getBlock(blockNumber, true);
+      for (const item of block.transactions) {
+        const tx = typeof item === "string" ? await ethers.provider.getTransaction(item) : item;
+        if (!tx || tx.from.toLowerCase() !== deployer.address.toLowerCase()) continue;
+        const receipt = await ethers.provider.getTransactionReceipt(tx.hash);
+        gasUsed += receipt.gasUsed;
+        gasCostWei += receipt.gasUsed * receipt.gasPrice;
+        transactionCount++;
+      }
+    }
+    expect(transactionCount).gt(0);
+    expect(gasCostWei).gt(0n);
     expect(out.chainId).eq("56");
     expect(out.localMocks).eq(false);
     expect(out.deploymentInventory.length).gt(30);
@@ -74,9 +92,13 @@ describe("BSCMainnetFork — real BSC dependencies, deployment gas and end-to-en
       rpc: "configured BSC Mainnet RPC (URL redacted)",
       runtimeContractCount: out.deploymentInventory.length,
       runtimeInventory: out.deploymentInventory,
+      transactionCount,
+      gasUsed: gasUsed.toString(),
       gasCostWei: gasCostWei.toString(),
       gasCostBnb: ethers.formatEther(gasCostWei),
-      scope: "all deployAll contract-creation and wiring transactions; deployer balance delta"
+      balanceDeltaWei: balanceDeltaWei.toString(),
+      balanceDeltaBnb: ethers.formatEther(balanceDeltaWei),
+      scope: "exact sum of receipt.gasUsed × receipt.gasPrice for every deployer transaction between deployment start/end blocks; balance delta is a separate cross-check"
     };
     const target = path.resolve(__dirname, "../deployments/bsc-mainnet-fork-gas-report.json");
     fs.mkdirSync(path.dirname(target), { recursive: true });
