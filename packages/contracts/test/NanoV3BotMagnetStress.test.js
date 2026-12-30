@@ -39,6 +39,15 @@ describe("NanoSwap V3 bot-magnet engine", function () {
     expect(await usdt.balanceOf(owner.address)).to.be.gt(0);
   });
 
+  it("executes an atomic two-hop route inside the singleton and accounts both hop fees",async function(){
+    const {owner,wbnb,treasury,pool,id}=await fixture();
+    await wbnb.approve(pool.target,ethers.parseEther("1"));
+    const before=await treasury.devAccruedWbnb();
+    await pool.multiHopSwap([id,id],[true,false],ethers.parseEther("0.5"),1,owner.address);
+    expect(await treasury.devAccruedWbnb()).to.be.gt(before);
+    expect(await treasury.devAccruedWbnb()).to.equal(await treasury.ecosystemAccruedWbnb());
+  });
+
   it("settles a 0.02% WBNB flash-loan fee directly into the treasury ledger",async function(){
     const {wbnb,treasury,pool,receiver}=await fixture();
     await receiver.borrow(wbnb.target,ethers.parseEther("1"));
