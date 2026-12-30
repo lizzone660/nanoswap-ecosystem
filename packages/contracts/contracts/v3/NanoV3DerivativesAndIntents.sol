@@ -57,9 +57,13 @@ contract NanoV3DerivativesAndIntents is Ownable,ReentrancyGuard {
  }
  function accountKey(address trader,uint32 subId) public pure returns(bytes32){return keccak256(abi.encode(trader,subId));}
  function depositMargin(uint32 subId,uint256 amount) external {require(amount>0,"AMOUNT");bytes32 key=accountKey(msg.sender,subId);IERC20(wbnb).safeTransferFrom(msg.sender,address(this),amount);subAccountMargin[key]+=amount;emit MarginDeposited(key,msg.sender,amount);}
+ function withdrawMargin(uint32 subId,uint256 amount) external nonReentrant {
+  bytes32 key=accountKey(msg.sender,subId);require(amount>0&&subAccountMargin[key]>=amount,"MARGIN");
+  subAccountMargin[key]-=amount;IERC20(wbnb).safeTransfer(msg.sender,amount);
+ }
  function openPerp(uint32 subId,uint128 notional,uint8 leverage,bool isLong) external nonReentrant returns(bytes32 key){
   require(leverage>0&&leverage<=MAX_LEVERAGE&&notional>0,"RISK");key=accountKey(msg.sender,subId);
-  uint256 required=uint256(notional)/leverage;require(subAccountMargin[key]>=required,"MARGIN");
+  uint256 required=(uint256(notional)+leverage-1)/leverage;require(subAccountMargin[key]>=required,"MARGIN");
   bytes32 posKey=keccak256(abi.encode(key,block.number,notional));require(!positions[posKey].open,"EXISTS");
   uint256 fee=uint256(notional)*PERP_FEE_UNITS/100_000;require(subAccountMargin[key]>=required+fee,"FEE");
   subAccountMargin[key]-=required+fee;IERC20(wbnb).safeTransfer(treasury,fee);INanoV3FeeSink(treasury).notifyFee(wbnb,fee);
@@ -71,7 +75,6 @@ contract NanoV3DerivativesAndIntents is Ownable,ReentrancyGuard {
   if(pnl<0){uint256 loss=uint256(uint128(-pnl));payout=loss>=payout?0:payout-loss;}else payout+=uint256(uint128(pnl));
   require(IERC20(wbnb).balanceOf(address(this))>=payout,"INSUFFICIENT_MARGIN_POOL");
   subAccountMargin[accountKey(p.trader,p.subId)]+=payout;
-  IERC20(wbnb).safeTransfer(p.trader,payout);
   emit PositionClosed(key,p.trader,payout,pnl);
  }
  function createWhaleOrder(address token,address recipient,uint128 total,uint32 slices,uint64 interval) external returns(uint256 id){
