@@ -272,6 +272,7 @@ describe("NanoSwap V3 bot-magnet engine", function () {
     expect(await usdt.balanceOf(mm.address)).to.equal(ethers.parseEther("10"));
     await usdt.connect(trader).approve(engine.target,ethers.parseEther("5"));
     await engine.connect(trader).depositAlm(vault,ethers.parseEther("5"));
+    await usdt.connect(trader).approve(engine.target,ethers.parseEther("2"));
     await engine.connect(trader).recordAlmYield(vault,ethers.parseEther("2"));
     expect(await adapter.compoundAlmYield(vault)).to.equal(ethers.parseEther("2"));
   });
