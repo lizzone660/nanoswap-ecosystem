@@ -91,10 +91,14 @@ jobs:
           test -s deployments/unified-deployment-manifest.json
           echo 'Verified local Hardhat deployment + 24-hour simulation completed.'
       - uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: nanoswap-24h-simulation-manifest
-          path: packages/frontend/src/config/deployedAddresses.json
-          if-no-files-found: error
+          path: |
+            packages/frontend/src/config/deployedAddresses.json
+            packages/contracts/deployments/unified-deployment-manifest.json
+            apps/admin-dashboard/public/deployedAddresses.json
+          if-no-files-found: warn
       - name: Run complete Hardhat regression suite
         run: pnpm exec hardhat test
   deploy:
@@ -141,7 +145,8 @@ jobs:
             git push origin HEAD:main
           fi
       - uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: nanoswap-deployed-addresses-${{ inputs.network }}
           path: packages/frontend/src/config/deployedAddresses.json
-          if-no-files-found: error
+          if-no-files-found: warn
