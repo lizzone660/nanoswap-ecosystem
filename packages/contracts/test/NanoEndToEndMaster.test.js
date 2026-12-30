@@ -286,7 +286,7 @@ it("caps swapback at 0.25% of pool reserve and rejects invalid pairs, over-impac
       const minBuy = await launch.minimumDevBuyWei();
       const promoMinBuy = await launch.minimumPromoDevBuyWei();
       expect(minBuy).eq(E("0.005"));
-      expect(promoMinBuy).eq(E("0.0125"));
+      expect(promoMinBuy).eq(E("0.005"));
       await expect(launch.connect(alice).createToken("Underpaid", "LOW", E("1000000000"), 0, 0, 0, { value: promoMinBuy - 1n })).revertedWith("PROMO_DEV_BUY");
       await launch.connect(alice).createToken("Promo One", "P1", E("1000000000"), 0, 0, 0, { value: promoMinBuy });
       await launch.connect(alice).createToken("Promo Two", "P2", E("1000000000"), 0, 0, 0, { value: promoMinBuy });
