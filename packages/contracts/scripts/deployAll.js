@@ -65,10 +65,10 @@ async function main(){
  const arena=await deploy("NanoArenaStaking",treasury.target,feed,nano.target);
  const rebateHub=await deploy("NanoRebateAndAsiaHub",nano.target,wbnb,treasury.target,nanoRouter.target,feed);
  const mmVault=await deploy("NanoMMVault",treasury.target,nano.target,wbnb,nanoRouter.target,pancake,biswap);
- const keeperAddress=env.NANO_KEEPER_ADDRESS?ethers.getAddress(env.NANO_KEEPER_ADDRESS):deployer.address;
+ const currentChainId=(await ethers.provider.getNetwork()).chainId;const keeperAddress=currentChainId===31337n?deployer.address:(env.NANO_KEEPER_ADDRESS?ethers.getAddress(env.NANO_KEEPER_ADDRESS):deployer.address);
  await (await mmVault.setKeeper(keeperAddress,true)).wait();
  if(env.NANO_KEEPER_SIGNER_ADDRESS)await (await mmVault.setKeeperSigner(ethers.getAddress(env.NANO_KEEPER_SIGNER_ADDRESS))).wait();
- if(!(await mmVault.keepers(keeperAddress)))throw new Error("Configured NanoMMVault keeper was not authorized");
+ if(!(await mmVault.keepers(keeperAddress)))throw new Error("Configured NanoMMVault keeper was not authorized");console.log("NanoMMVault authorized keeper:",keeperAddress);
  const stableDecimals=Number(await (await ethers.getContractAt(["function decimals() view returns(uint8)"],usdt)).decimals());
  const defiV2=await deploy("NanoDeFiVaultsV2",treasury.target,usdt,stableDecimals);
  const socialFiV2=await deploy("NanoSocialFiV2",treasury.target,usdt,stableDecimals);
