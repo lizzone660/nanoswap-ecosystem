@@ -218,6 +218,91 @@ async function main() {
   await (await v3Yield.connect(users[3]).takeAuction(auctionId)).wait();
   await advance(300); await (await v3Yield.connect(users[2]).releaseVesting(escrowId)).wait();
 
+  // New V3 vault accounting: funded yield compounding, transferable PT/YT, and funding ledger.
+  await (await usdt.connect(admin).approve(await v3Yield.getAddress(), usd(20))).wait();
+  await (await v3Yield.recordAlmYield(vaultId, usd(5))).wait();
+  await (await v3Yield.compoundAlmYield(vaultId)).wait();
+  await (await usdt.connect(trader).approve(await v3Yield.getAddress(), usd(10))).wait();
+  await (await v3Yield.connect(trader).mintPtYt(vaultId, usd(10))).wait();
+  await (await v3Yield.connect(trader).transferPt(vaultId, await users[4].getAddress(), usd(10))).wait();
+  await (await v3Yield.connect(trader).transferYt(vaultId, await users[4].getAddress(), usd(10))).wait();
+  await (await v3Yield.connect(users[4]).redeemPtYt(vaultId, usd(10))).wait();
+  const deltaVault = await v3Yield.createAlmVault.staticCall(d.external.wbnb);
+  await (await v3Yield.createAlmVault(d.external.wbnb)).wait();
+  await (await wbnb.connect(admin).approve(await v3Yield.getAddress(), E("0.2"))).wait();
+  await (await v3Yield.depositAlm(deltaVault, E("0.1"))).wait();
+  await (await v3Yield.rebalanceDeltaNeutral(deltaVault, E("0.01"))).wait();
+
+  // Health-factor checked liquidation: only an account marked below 1.0x is eligible.
+  await (await v3Yield.setAccountHealthFactor(await trader.getAddress(), 8000)).wait();
+  await (await usdt.connect(trader).approve(await v3Yield.getAddress(), usd(5))).wait();
+  const hfAuction = await v3Yield.connect(trader).createHealthFactorLiquidationAuction.staticCall(
+    d.external.usdt, usd(5), E("0.005"), E("0.002"), 600
+  );
+  await (await v3Yield.connect(trader).createHealthFactorLiquidationAuction(
+    d.external.usdt, usd(5), E("0.005"), E("0.002"), 600
+  )).wait();
+  await (await wbnb.connect(users[3]).approve(await v3Yield.getAddress(), E("0.01"))).wait();
+  await (await v3Yield.connect(users[3]).takeAuction(hfAuction)).wait();
+
+  // Funded permissionless buyback settlement; $NANO is burned and WBNB fee is credited.
+  await (await nano.connect(trader).approve(await v3Yield.getAddress(), E("1"))).wait();
+  const buybackDeadline = BigInt((await ethers.provider.getBlock("latest")).timestamp + 300);
+  const buybackId = await v3Yield.connect(trader).createBuybackAuction.staticCall(d.nano, E("1"), buybackDeadline);
+  await (await v3Yield.connect(trader).createBuybackAuction(d.nano, E("1"), buybackDeadline)).wait();
+  await (await wbnb.connect(admin).approve(await v3Yield.getAddress(), E("0.05"))).wait();
+  await (await v3Yield.fundBuybackAuction(buybackId, E("0.05"))).wait();
+  await advance(300);
+  await (await v3Yield.connect(users[6]).settleBuybackAuction(buybackId)).wait();
+
+  // EIP-712 cross-chain bridge release requires two distinct authorized relayers.
+  const bridgeExpiry = BigInt((await ethers.provider.getBlock("latest")).timestamp + 3600);
+  const bridgeDestination = ethers.id("nano-sim-destination-chain");
+  await (await usdt.connect(trader).approve(await v3Yield.getAddress(), usd(10))).wait();
+  const bridgeId = await v3Yield.connect(trader).createBridgeEscrow.staticCall(
+    await users[2].getAddress(), bridgeDestination, d.external.usdt, usd(10), bridgeExpiry
+  );
+  await (await v3Yield.connect(trader).createBridgeEscrow(
+    await users[2].getAddress(), bridgeDestination, d.external.usdt, usd(10), bridgeExpiry
+  )).wait();
+  const relayers = [users[5], users[6]];
+  for (const relayer of relayers) await (await v3Yield.setRelayer(await relayer.getAddress(), true)).wait();
+  const bridgeDomain = { name: "NanoSwap V3 Bridge", version: "1", chainId: (await ethers.provider.getNetwork()).chainId, verifyingContract: await v3Yield.getAddress() };
+  const bridgeTypes = { BridgeRelease: [
+    { name: "escrowId", type: "uint256" }, { name: "sender", type: "address" }, { name: "recipient", type: "address" },
+    { name: "destination", type: "bytes32" }, { name: "asset", type: "address" }, { name: "amount", type: "uint128" },
+    { name: "expiry", type: "uint64" }, { name: "chainId", type: "uint256" }, { name: "verifyingContract", type: "address" }
+  ] };
+  const bridgeValue = { escrowId: bridgeId, sender: await trader.getAddress(), recipient: await users[2].getAddress(),
+    destination: bridgeDestination, asset: d.external.usdt, amount: usd(10), expiry: bridgeExpiry,
+    chainId: (await ethers.provider.getNetwork()).chainId, verifyingContract: await v3Yield.getAddress() };
+  const bridgeSigs = await Promise.all(relayers.map(async (relayer) => ({
+    address: await relayer.getAddress(), signature: await relayer.signTypedData(bridgeDomain, bridgeTypes, bridgeValue)
+  })));
+  bridgeSigs.sort((a, b) => a.address.toLowerCase().localeCompare(b.address.toLowerCase()));
+  await (await v3Yield.completeBridgeEscrowWithAttestations(bridgeId, bridgeSigs.map((x) => x.signature))).wait();
+
+  // Concurrent bot deposits use independent signers and exercise shared vault accounting.
+  await Promise.all(users.slice(7, 17).map(async (user) => {
+    await (await usdt.connect(user).approve(await v3Yield.getAddress(), usd(2))).wait();
+    return v3Yield.connect(user).depositAlm(vaultId, usd(1));
+  }).map(async (txPromise) => { const tx = await txPromise; await tx.wait(); }));
+
+  // Gas comparison: singleton multi-hop estimate against standard two-pair router estimate.
+  try {
+    await (await wbnb.connect(admin).approve(await v3Pool.getAddress(), E("0.01"))).wait();
+    const singletonGas = await v3Pool.multiHopSwap.estimateGas([v3PoolId, v3PoolId], [true, false], E("0.001"), 1, await admin.getAddress());
+    const standardRouter = await at("NanoDexRouter", d.routers.nano);
+    await (await wbnb.connect(admin).approve(d.routers.nano, E("0.01"))).wait();
+    const standardGas = await standardRouter.swapExactTokensForTokens.estimateGas(
+      E("0.001"), 1, [d.external.wbnb, d.external.usdt, d.external.wbnb], await admin.getAddress(), await deadline()
+    );
+    console.log("Gas benchmark (estimate): singleton multi-hop", singletonGas.toString(), "vs standard multi-pair", standardGas.toString(),
+      "; savings bps", (((standardGas - singletonGas) * 10000n) / standardGas).toString());
+  } catch (error) {
+    console.log("Gas benchmark unavailable on this deployment manifest:", error.shortMessage || error.message);
+  }
+
   // WBNB-denominated V3 fees are already credited by each fee-producing module.
   console.log("V3 singleton swaps:", v3SwapCount, "; flash loans: 1; perp opens: 1; TWAP slices: 3; ALM deposits: 1; predictions settled: 1; Dutch auctions filled: 1.");
   console.log("V3 WBNB ledger credits: developer", ethers.formatEther((await treasury.devAccruedWbnb())-v3DevBefore), "WBNB; ecosystem", ethers.formatEther((await treasury.ecosystemAccruedWbnb())-v3EcoBefore), "WBNB.");
