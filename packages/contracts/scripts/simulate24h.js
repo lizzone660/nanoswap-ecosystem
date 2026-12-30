@@ -190,6 +190,7 @@ async function main() {
   const accountKey = await v3Derivatives.accountKey(await trader.getAddress(), 7);
   const perpKey = ethers.keccak256(ethers.AbiCoder.defaultAbiCoder().encode(["bytes32","uint256","uint128"],[accountKey,perpReceipt.blockNumber,E("0.2")]));
   await (await v3Derivatives.connect(admin).closePerp(perpKey, 0)).wait();
+  await (await v3Derivatives.connect(trader).withdrawMargin(7, E("0.04"))).wait();
   await (await usdt.connect(trader).approve(await v3Derivatives.getAddress(), usd(30))).wait();
   const whaleId = await v3Derivatives.connect(trader).createWhaleOrder.staticCall(d.external.usdt, await users[2].getAddress(), usd(30), 3, 300);
   await (await v3Derivatives.connect(trader).createWhaleOrder(d.external.usdt, await users[2].getAddress(), usd(30), 3, 300)).wait();
