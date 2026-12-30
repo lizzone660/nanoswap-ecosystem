@@ -111,7 +111,7 @@ describe("NanoSwap V3 bot-magnet engine", function () {
     await usdt.connect(mm).approve(engine.target,ethers.parseEther("10"));
     await engine.connect(trader).stakePrediction(predictionId,true,ethers.parseEther("10"));
     await engine.connect(mm).stakePrediction(predictionId,false,ethers.parseEther("10"));
-    await ethers.provider.send("evm_increaseTime",[300]);await ethers.provider.send("evm_mine",[]);
+    await ethers.provider.send("evm_increaseTime",[601]);await ethers.provider.send("evm_mine",[]);
     await engine.settlePrediction(predictionId,1);
     expect(await engine.connect(trader).claimPrediction.staticCall(predictionId)).to.equal(ethers.parseEther("20"));
     await engine.connect(trader).claimPrediction(predictionId);

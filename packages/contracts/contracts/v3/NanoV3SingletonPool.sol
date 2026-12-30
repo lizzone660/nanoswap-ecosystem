@@ -26,6 +26,7 @@ contract NanoV3SingletonPool is Ownable, ReentrancyGuard {
     mapping(uint256 => Pool) public pools;
     mapping(address => bool) public hooks;
     mapping(address => bool) public jitProviders;
+    address private _activeFlashBorrower;
 
     event PoolCreated(uint256 indexed poolId,address indexed token,uint24 fee);
     event LiquidityAdded(uint256 indexed poolId,address indexed provider,uint256 wbnbAmount,uint256 tokenAmount);
@@ -132,13 +133,25 @@ contract NanoV3SingletonPool is Ownable, ReentrancyGuard {
         results=new bytes[](calls.length);
         for(uint256 i;i<calls.length;i++){ (bool ok,bytes memory ret)=address(this).delegatecall(calls[i]); require(ok,"BATCH_CALL"); results[i]=ret; }
     }
+    /// @notice Swap entry point available only to the active flash borrower during its callback.
+    /// @dev The flashLoan nonReentrant lock remains held throughout the callback. No other
+    ///      state-changing pool entry point can be re-entered while this context is active.
+    function flashContextSwapExactInput(uint256 id,bool wbnbForToken,uint256 amountIn,uint256 minOut,address recipient) external returns(uint256 amountOut) {
+        require(_activeFlashBorrower != address(0) && msg.sender == _activeFlashBorrower,"FLASH_CONTEXT_ONLY");
+        amountOut = _swap(id,wbnbForToken,amountIn,minOut,recipient);
+    }
+
     function flashLoan(address receiver,address token,uint256 amount,bytes calldata data) external nonReentrant {
         require(receiver.code.length>0 && (token==wbnb),"FLASH_ASSET");
         uint256 beforeBal=IERC20(token).balanceOf(address(this)); require(amount>0 && amount<=beforeBal,"LIQUIDITY");
+        require(_activeFlashBorrower == address(0),"FLASH_ACTIVE");
         uint256 fee=amount*FLASH_FEE/FEE_DENOMINATOR;
+        _activeFlashBorrower = receiver;
         IERC20(token).safeTransfer(receiver,amount);
         require(INanoV3FlashBorrower(receiver).onNanoV3FlashLoan(msg.sender,token,amount,fee,data)==CALLBACK_SUCCESS,"CALLBACK");
+        require(_activeFlashBorrower == receiver,"FLASH_CONTEXT");
         require(IERC20(token).balanceOf(address(this))>=beforeBal+fee,"NOT_REPAID");
+        _activeFlashBorrower = address(0);
         if(fee>0){ IERC20(token).safeTransfer(treasury,fee); INanoV3Treasury(treasury).notifyFee(token,fee); }
         emit FlashLoan(receiver,token,amount,fee);
     }
