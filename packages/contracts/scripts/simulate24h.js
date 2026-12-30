@@ -53,6 +53,7 @@ async function main() {
   const usdt = await at("MockERC20", d.external.usdt);
   const usdtTreasuryBefore = await usdt.balanceOf(d.treasury);
   const startTimestamp = (await ethers.provider.getBlock("latest")).timestamp;
+  const startBlock = await ethers.provider.getBlockNumber();
   const adminWallet = d.external.adminProfitWallet || d.deployer;
   const adminWbnbBefore = await wbnb.balanceOf(adminWallet);
   const mmWbnbBefore = await wbnb.balanceOf(await mmVault.getAddress());
@@ -327,6 +328,7 @@ async function main() {
   // WBNB-denominated V3 fees are already credited by each fee-producing module.
   console.log("V3 singleton swaps:", v3SwapCount, "; flash loans: 1; perp opens: 1; TWAP slices: 3; ALM deposits: 1; predictions settled: 1; Dutch auctions filled: 1.");
   console.log("V3 WBNB ledger credits: developer", ethers.formatEther((await treasury.devAccruedWbnb())-v3DevBefore), "WBNB; ecosystem", ethers.formatEther((await treasury.ecosystemAccruedWbnb())-v3EcoBefore), "WBNB.");
+  const v3FeeWbnb = ((await treasury.devAccruedWbnb()) - v3DevBefore) + ((await treasury.ecosystemAccruedWbnb()) - v3EcoBefore);
 
   // Explicitly cross the $250 ecosystem threshold and $10k developer threshold.
   await (await users[0].sendTransaction({ to: d.treasury, value: E("0.5") })).wait();
@@ -378,21 +380,47 @@ async function main() {
   const adminDelta = (await wbnb.balanceOf(adminWallet)) - adminWbnbBefore;
   const treasuryDelta = (await wbnb.balanceOf(d.treasury)) - treasuryWbnbBefore;
 
+  // Exact WBNB-denominated volume and V1 pair fees from on-chain Swap events across all three routers.
+  let totalWbnbVolume = 0n; let v1FeesWbnb = 0n; let wbnbPairSwapCount = 0;
+  const wbnbAddress = d.external.wbnb.toLowerCase();
+  for (const routerAddress of [d.routers.nano, d.routers.pancakeswap, d.routers.biswap]) {
+    const router = await at("NanoDexRouter", routerAddress);
+    const factory = await at("NanoDexFactory", await router.factory());
+    const pairCount = Number(await factory.allPairsLength());
+    for (let i = 0; i < pairCount; i++) {
+      const pair = await at("NanoDexPair", await factory.allPairs(i));
+      const token0 = (await pair.token0()).toLowerCase(); const token1 = (await pair.token1()).toLowerCase();
+      if (token0 !== wbnbAddress && token1 !== wbnbAddress) continue;
+      const swaps = await pair.queryFilter(pair.filters.Swap(), startBlock, "latest");
+      for (const event of swaps) {
+        if (event.args.input.toLowerCase() === wbnbAddress) { totalWbnbVolume += event.args.amountIn; v1FeesWbnb += event.args.fee; }
+        else totalWbnbVolume += event.args.amountOut;
+        wbnbPairSwapCount++;
+      }
+    }
+  }
+  const sweepAllocations = [0n,0n,0n,0n];
+  for (const event of sweepEvents) for (let i=0;i<4;i++) sweepAllocations[i] += event.args.allocations[i];
+  const autoDevUsd = autoDevTotal * oraclePriceE18 / E("1");
   console.log("\n========== NANOSWAP 24-HOUR LOCAL SIMULATION ==========");
   console.log("Duration: 24 simulated hours; transaction signers: 20");
+  console.log("Total WBNB-denominated V1 pair volume:", ethers.formatEther(totalWbnbVolume), "WBNB; swaps:", wbnbPairSwapCount);
+  console.log("V1 WBNB pair fees:", ethers.formatEther(v1FeesWbnb), "WBNB");
   console.log("Public launches:", (await launchpad.totalCreated()).toString(), "(50 promo / 150 paid)");
   console.log("Paid curve fees (estimated from executed inputs):", ethers.formatEther(paidCurveFees), "BNB");
   console.log("Paid migration fees:", ethers.formatEther(paidMigrationFees), "BNB ($7,500 at local $2,000/BNB oracle)");
   const canonicalDeveloperBnb = E("35000") * E("1") / oraclePriceE18;
   console.log("Canonical $NANO: $136k target / $35k dev (" + ethers.formatEther(canonicalDeveloperBnb) + " BNB) / $101k price-neutral tri-DEX LP (" + ethers.formatEther(target - canonicalDeveloperBnb) + " BNB)");
-  console.log("Automatic developer payouts:", autoDev.length, "events;", ethers.formatEther(autoDevTotal), "WBNB total");
-  console.log("Ecosystem auto-sweeps:", sweepEvents.length, "events;", ethers.formatEther(sweepTotal), "WBNB total");
+  console.log("Automatic developer payouts:", autoDev.length, "events;", ethers.formatEther(autoDevTotal), "WBNB total; USD:", ethers.formatEther(autoDevUsd));
+  console.log("Ecosystem $250-threshold four-way sweeps:", sweepEvents.length, "events;", ethers.formatEther(sweepTotal), "WBNB total");
+  console.log("Sweep allocations WBNB [MMVault, liquidity/buyback, Asia rebate, keeper gas]:", ...sweepAllocations.map((x) => ethers.formatEther(x)));
   console.log("NanoMMVault allocation:", ethers.formatEther(mmDelta), "WBNB");
   console.log("NanoMMVault isolated bot reserve total:", ethers.formatEther(await mmVault.totalAllocatedWbnb()), "WBNB; token buckets:", botMetrics.length);
   console.log("NanoMMVault realized bot P/L total:", ethers.formatEther(botMetrics.reduce((sum, item) => sum + item.pnl, 0n)), "WBNB");
   console.log("Admin WBNB balance delta:", ethers.formatEther(adminDelta));
   console.log("Treasury WBNB balance delta:", ethers.formatEther(treasuryDelta));
   console.log("V2 USDT fee inflows:", ethers.formatUnits(v2UsdtFees, decimals), "USDT (DeFi MEV, SocialFi launches, Commerce SBTs).");
+  console.log("V3 WBNB fee ledger total:", ethers.formatEther(v3FeeWbnb), "WBNB.");
   console.log("Dashboard .env.local:", dashboardEnvPath);
   console.log("=======================================================");
 }
