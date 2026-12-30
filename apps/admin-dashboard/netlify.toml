@@ -1,6 +1,6 @@
 [build]
   base = "apps/admin-dashboard"
-  command = "pnpm install --frozen-lockfile && pnpm build"
+  command = "pnpm install --no-frozen-lockfile && pnpm build"
   publish = "dist"
 
 [[redirects]]
