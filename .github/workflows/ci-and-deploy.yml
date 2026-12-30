@@ -57,52 +57,65 @@ jobs:
       - name: Run BSC Mainnet fork deployment, gas, external-router and frontend integration verification
         env:
           BSC_FORK_URL: ${{ secrets.BSC_MAINNET_RPC_URL }}
+          PRIVATE_KEY: 0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80
+          PRIVATE_KEY_2: 0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d
           NANOSWAP_WEBSITE_DIR: ${{ github.workspace }}/NanoSwap-website-
           NANOSWAP_ADMIN_DASHBOARD_DIR: ${{ github.workspace }}/NanoSwap-admin-dashboard
         shell: bash
         run: |
           set -euo pipefail
-          if [ -z "${BSC_FORK_URL:-}" ]; then
-            echo "::warning::BSC_FORK_STATUS=BLOCKED missing BSC_MAINNET_RPC_URL secret; fork and live ABI/address verification were not run."
-            exit 0
-          fi
-          set +e
-          pnpm exec hardhat test test/BSCMainnetFork.test.js 2>&1 | tee /tmp/nanoswap-bsc-fork.log
-          fork_status=${PIPESTATUS[0]}
-          set -e
-          if grep -q "BSC_FORK_STATUS=BLOCKED" /tmp/nanoswap-bsc-fork.log; then
-            echo "::warning::BSC_FORK_STATUS=BLOCKED upstream RPC unavailable/rate-limited; no mock substitution was used."
-            exit 0
-          fi
-          if [ "$fork_status" -ne 0 ]; then exit "$fork_status"; fi
-          # The manifest's newly deployed addresses exist on the fork, not on live BSC.
-          # Keep a local fork node alive while deployAll and the exporter inspect those addresses.
-          export PRIVATE_KEY=0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80
-          export NANO_WBNB_ADDRESS=0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c
-          export NANO_USDT_ADDRESS=0x55d398326f99059fF775485246999027B3197955
-          export NANO_USDC_ADDRESS=0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d
-          export NANO_PANCAKE_ROUTER=0x10ED43C718714eb63d5aA57B78B54704E256024E
-          export NANO_BISWAP_ROUTER=0x3a6d8cA21D1CF76F653A67577FA0D27453350dD8
-          export NANO_BNB_USD_FEED=0x0567F2323251f0Aab15c8dFb1967E4e8A7D42aeE
-          pnpm exec hardhat node --hostname 127.0.0.1 --port 8545 --fork "$BSC_FORK_URL" > /tmp/nanoswap-bsc-fork-node.log 2>&1 &
-          NODE_PID=$!
-          trap 'kill "$NODE_PID" 2>/dev/null || true' EXIT
-          ready=0
-          for attempt in $(seq 1 90); do
-            chain=$(curl --silent --max-time 3 -X POST http://127.0.0.1:8545 -H 'content-type: application/json' --data '{"jsonrpc":"2.0","method":"eth_chainId","params":[],"id":1}' || true)
-            if echo "$chain" | grep -q '"result":"0x38"'; then ready=1; break; fi
-            if ! kill -0 "$NODE_PID" 2>/dev/null; then break; fi
-            sleep 2
+          candidates=()
+          if [ -n "${BSC_FORK_URL:-}" ]; then candidates+=("$BSC_FORK_URL"); fi
+          candidates+=("https://bsc-dataseed.binance.org/" "https://bsc-dataseed1.defibit.io/" "https://bsc-dataseed1.ninicoin.io/" "https://bsc.publicnode.com")
+          NODE_PID=""
+          trap 'if [ -n "$NODE_PID" ]; then kill "$NODE_PID" 2>/dev/null || true; fi' EXIT
+          success=0
+          for candidate in "${candidates[@]}"; do
+            echo "Checking BSC fork RPC candidate (URL hidden)"
+            remote_chain=$(curl --silent --max-time 8 -X POST "$candidate" -H 'content-type: application/json' --data '{"jsonrpc":"2.0","method":"eth_chainId","params":[],"id":1}' || true)
+            if ! echo "$remote_chain" | grep -q '"result":"0x38"'; then
+              echo "BSC RPC candidate unavailable or rate-limited; trying the next endpoint."
+              continue
+            fi
+            export BSC_FORK_URL="$candidate"
+            pnpm exec hardhat node --hostname 127.0.0.1 --port 8545 --fork "$candidate" > /tmp/nanoswap-bsc-fork-node.log 2>&1 &
+            NODE_PID=$!
+            ready=0
+            for attempt in $(seq 1 45); do
+              chain=$(curl --silent --max-time 3 -X POST http://127.0.0.1:8545 -H 'content-type: application/json' --data '{"jsonrpc":"2.0","method":"eth_chainId","params":[],"id":1}' || true)
+              if echo "$chain" | grep -q '"result":"0x38"'; then ready=1; break; fi
+              if ! kill -0 "$NODE_PID" 2>/dev/null; then break; fi
+              sleep 2
+            done
+            if [ "$ready" -ne 1 ]; then
+              echo "BSC fork node failed to initialize; trying the next RPC endpoint."
+              tail -n 30 /tmp/nanoswap-bsc-fork-node.log || true
+              kill "$NODE_PID" 2>/dev/null || true
+              wait "$NODE_PID" 2>/dev/null || true
+              NODE_PID=""
+              continue
+            fi
+            export BSC_MAINNET_RPC_URL=http://127.0.0.1:8545
+            set +e
+            pnpm exec hardhat test --network localhost test/BSCMainnetFork.test.js 2>&1 | tee /tmp/nanoswap-bsc-fork.log
+            fork_status=${PIPESTATUS[0]}
+            set -e
+            if grep -q "BSC_FORK_STATUS=BLOCKED" /tmp/nanoswap-bsc-fork.log; then
+              echo "BSC fork RPC failed during integration test; trying the next endpoint."
+              kill "$NODE_PID" 2>/dev/null || true
+              wait "$NODE_PID" 2>/dev/null || true
+              NODE_PID=""
+              continue
+            fi
+            if [ "$fork_status" -ne 0 ]; then exit "$fork_status"; fi
+            node scripts/exportMainnetEnv.js --input=packages/contracts/deployments/unified-deployment-manifest.json
+            node scripts/verifyFrontendIntegration.js
+            success=1
+            break
           done
-          if [ "$ready" -ne 1 ]; then
-            echo "::warning::BSC_FORK_STATUS=BLOCKED persistent fork node failed to initialize or was rate-limited; no mock substitution was used."
-            tail -n 60 /tmp/nanoswap-bsc-fork-node.log || true
-            exit 0
+          if [ "$success" -ne 1 ]; then
+            echo "::warning::BSC_FORK_STATUS=BLOCKED all configured/public BSC RPC endpoints were unavailable or rate-limited; no mock substitution was used."
           fi
-          export BSC_MAINNET_RPC_URL=http://127.0.0.1:8545
-          pnpm exec hardhat run --network localhost scripts/deployAll.js
-          node scripts/exportMainnetEnv.js --input=packages/contracts/deployments/unified-deployment-manifest.json
-          node scripts/verifyFrontendIntegration.js
       - name: Enforce EIP-170 deployed bytecode limit and report sizes
         run: |
           node <<'NODE'
