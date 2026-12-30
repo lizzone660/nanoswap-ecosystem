@@ -23,12 +23,14 @@ contract NanoV3DerivativesAndIntents is Ownable,ReentrancyGuard {
  struct Intent { address owner; address tokenIn; address tokenOut; uint128 amountIn; uint128 minOut; uint64 deadline; uint64 nonce; bool filled; }
  struct Position { address trader; uint32 subId; uint128 collateral; uint128 notional; uint8 leverage; bool isLong; bool open; }
  struct WhaleOrder { address owner; address token; address recipient; uint128 remainingAmount; uint128 slice; uint64 interval; uint64 nextAt; uint32 remaining; bool active; }
+ struct OptionSeries { address writer; address buyer; address asset; uint128 amount; uint128 strikeWbnb; uint128 premiumWbnb; uint64 expiry; bool isCall; bool purchased; bool settled; }
  mapping(bytes32=>bool) public usedIntent;
  mapping(address=>uint256) public nonces;
  mapping(bytes32=>Position) public positions;
  mapping(bytes32=>uint256) public subAccountMargin;
  mapping(uint256=>WhaleOrder) public whaleOrders;
  mapping(address=>uint256) public optionCollateral;
+ mapping(uint256=>OptionSeries) public options; mapping(address=>uint256) public settlementPriceWbnb; uint256 public nextOptionId=1;
  event IntentFilled(bytes32 indexed digest,address indexed owner,address indexed solver,uint256 amountIn,uint256 amountOut,uint256 fee);
  event PositionOpened(bytes32 indexed key,address indexed trader,uint8 leverage,bool isLong,uint256 collateral,uint256 notional,uint256 fee);
  event PositionClosed(bytes32 indexed key,address indexed trader,uint256 payout,int256 pnl);
@@ -36,6 +38,10 @@ contract NanoV3DerivativesAndIntents is Ownable,ReentrancyGuard {
  event WhaleOrderCreated(uint256 indexed id,address indexed owner,uint256 total,uint32 slices);
  event WhaleSliceExecuted(uint256 indexed id,uint256 amount,uint32 remaining);
  event OptionCollateralDeposited(address indexed owner,uint256 amount);
+ event CoveredOptionWritten(uint256 indexed id,address indexed writer,address indexed asset,uint256 amount,uint256 strikeWbnb,bool isCall,uint64 expiry);
+ event CoveredOptionPurchased(uint256 indexed id,address indexed buyer,uint256 premiumWbnb,uint256 feeWbnb);
+ event CoveredOptionExercised(uint256 indexed id,address indexed buyer,uint256 payoutWbnb);
+ event CoveredOptionExpired(uint256 indexed id);
  constructor(address wrapped,address feeTreasury,address signer) Ownable(msg.sender){require(wrapped.code.length>0&&feeTreasury.code.length>0&&signer!=address(0),"CONFIG");wbnb=wrapped;treasury=feeTreasury;oracleSigner=signer;}
  function fillIntent(address owner,address tokenIn,address tokenOut,uint128 amountIn,uint128 minOut,uint64 deadline,uint64 nonce,bytes calldata signature,uint256 amountOut) external nonReentrant {
   require(block.timestamp<=deadline&&nonce==nonces[owner]&&owner!=address(0),"INTENT_EXPIRED");
@@ -81,4 +87,35 @@ contract NanoV3DerivativesAndIntents is Ownable,ReentrancyGuard {
   IERC20(o.token).safeTransfer(o.recipient,amount);emit WhaleSliceExecuted(id,amount,o.remaining);
  }
  function depositCoveredOptionCollateral(uint256 amount) external {require(amount>0,"AMOUNT");IERC20(wbnb).safeTransferFrom(msg.sender,address(this),amount);optionCollateral[msg.sender]+=amount;emit OptionCollateralDeposited(msg.sender,amount);}
+ function writeCoveredOption(address asset,uint128 amount,uint128 strikeWbnb,uint64 expiry,bool isCall,uint128 premiumWbnb) external returns(uint256 id){
+  require(asset.code.length>0&&amount>0&&strikeWbnb>0&&expiry>block.timestamp&&premiumWbnb>0,"OPTION");
+  uint256 collateral=isCall?amount:uint256(strikeWbnb)*amount/1 ether;
+  IERC20(isCall?asset:wbnb).safeTransferFrom(msg.sender,address(this),collateral);
+  id=nextOptionId++;options[id]=OptionSeries(msg.sender,address(0),asset,amount,strikeWbnb,premiumWbnb,expiry,isCall,false,false);
+  emit CoveredOptionWritten(id,msg.sender,asset,amount,strikeWbnb,isCall,expiry);
+ }
+ function buyCoveredOption(uint256 id) external nonReentrant {
+  OptionSeries storage o=options[id];require(o.writer!=address(0)&&!o.purchased&&block.timestamp<o.expiry&&msg.sender!=o.writer,"OPTION");
+  uint256 fee=uint256(o.premiumWbnb)*35/100_000;
+  IERC20(wbnb).safeTransferFrom(msg.sender,o.writer,o.premiumWbnb);
+  if(fee>0){IERC20(wbnb).safeTransferFrom(msg.sender,treasury,fee);INanoV3FeeSink(treasury).notifyFee(wbnb,fee);}
+  o.buyer=msg.sender;o.purchased=true;emit CoveredOptionPurchased(id,msg.sender,o.premiumWbnb,fee);
+ }
+ function setOptionSettlementPrice(address asset,uint256 priceWbnb) external {
+  require(msg.sender==oracleSigner&&asset!=address(0)&&priceWbnb>0,"ORACLE_ONLY");settlementPriceWbnb[asset]=priceWbnb;
+ }
+ function exerciseCoveredOption(uint256 id) external nonReentrant {
+  OptionSeries storage o=options[id];require(o.purchased&&!o.settled&&msg.sender==o.buyer&&block.timestamp>=o.expiry,"OPTION");
+  uint256 price=settlementPriceWbnb[o.asset];require(price>0,"NO_PRICE");
+  bool itm=o.isCall?price>o.strikeWbnb:price<o.strikeWbnb;require(itm,"OUT_OF_MONEY");
+  o.settled=true;uint256 strikeValue=uint256(o.strikeWbnb)*o.amount/1 ether;
+  if(o.isCall){IERC20(wbnb).safeTransferFrom(msg.sender,o.writer,strikeValue);IERC20(o.asset).safeTransfer(msg.sender,o.amount);}
+  else{IERC20(o.asset).safeTransferFrom(msg.sender,o.writer,o.amount);IERC20(wbnb).safeTransfer(msg.sender,strikeValue);}
+  emit CoveredOptionExercised(id,msg.sender,strikeValue);
+ }
+ function expireCoveredOption(uint256 id) external nonReentrant {
+  OptionSeries storage o=options[id];require(o.writer==msg.sender&&!o.settled&&block.timestamp>=o.expiry,"OPTION");
+  o.settled=true;uint256 collateral=o.isCall?o.amount:uint256(o.strikeWbnb)*o.amount/1 ether;
+  IERC20(o.isCall?o.asset:wbnb).safeTransfer(o.writer,collateral);emit CoveredOptionExpired(id);
+ }
 }
