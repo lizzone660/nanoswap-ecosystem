@@ -123,7 +123,7 @@ contract NanoTreasurySplitter is Ownable, ReentrancyGuard {
 
     function _bnbUsdE8() private view returns (uint256 priceE8,bool oracleUsed) {
         if (bnbUsdFeed != address(0)) {
-            try INanoTreasuryOracle(bnbUsdFeed).latestRoundData() returns (uint80 roundId,int256 answer,uint256,uint256 updatedAt,uint80 answeredInRound) {
+            try INanoTreasuryOracle(bnbUsdFeed).latestRoundData() returns (uint80 roundId,int256 answer,uint256 startedAt,uint256 updatedAt,uint80 answeredInRound) {
                 if (answer > 0 && updatedAt > 0 && updatedAt <= block.timestamp &&
                     block.timestamp-updatedAt <= maxOracleAge && answeredInRound >= roundId) {
                     uint8 d = INanoTreasuryOracle(bnbUsdFeed).decimals();
