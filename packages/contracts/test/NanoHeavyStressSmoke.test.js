@@ -312,9 +312,10 @@ describe("NanoHeavyStressSmoke — balanced 100B supply and tri-DEX economics", 
     await splitter.configureSettlement(await wbnb.getAddress(), await router.getAddress(), await feed.getAddress(), 100, 86400);
     await splitter.configureBuckets(alice.address, bob.address, owner.address, treasury.address);
     await owner.sendTransaction({ to: await splitter.getAddress(), value: E("1") });
-    expect(await wbnb.balanceOf(await splitter.getAddress())).eq(E("1"));
+    expect(await wbnb.balanceOf(await splitter.getAddress())).eq(E("0.5"));
     expect(await splitter.devAccruedWbnb()).eq(E("0.5"));
-    expect(await splitter.ecosystemAccruedWbnb()).eq(E("0.5"));
+    expect(await splitter.ecosystemAccruedWbnb()).eq(0n);
+    expect(await wbnb.balanceOf(alice.address)).eq(E("0.125"));
   });
 
   it("executes deployAll.js on a local Hardhat network without external addresses and writes all deployment wiring", async function () {
