@@ -145,9 +145,10 @@ describe("BSCMainnetFork — real BSC dependencies, deployment gas and end-to-en
 
   it("graduates canonical NANO at $136k, pays $35k to the developer and funds all three LP venues with $101k of WBNB/NANO liquidity", async function () {
     const target = await controller.targetBnbWei();
-    let gross = target;
-    while (gross - gross / 100n < target) gross++;
-    while (gross > 0n && (gross - 1n) - (gross - 1n) / 100n >= target) gross--;
+    // Exact minimum gross amount for net = gross - floor(gross / 100), without a wei-by-wei search.
+    const gross = target === 0n ? 0n : (100n * (target - 1n)) / 99n + 1n;
+    expect(gross - gross / 100n).gte(target);
+    if (gross > 0n) expect((gross - 1n) - (gross - 1n) / 100n).lt(target);
     expect(gross - gross / 100n).eq(target);
     const feed = await ethers.getContractAt(["function decimals() view returns(uint8)", "function latestRoundData() view returns(uint80,int256,uint256,uint256,uint80)"], BSC.feed);
     const [, answer] = await feed.latestRoundData();
