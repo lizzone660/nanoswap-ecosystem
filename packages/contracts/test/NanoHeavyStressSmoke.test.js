@@ -300,37 +300,20 @@ describe("NanoHeavyStressSmoke — balanced 100B supply and tri-DEX economics", 
     expect(await hub.rewardReserveRemaining()).eq(E("499999800"));
   });
 
-  it("distributes treasury balances exactly 50/12.5/12.5/12.5/12.5 and verifies adapter spend", async function () {
+  it("normalizes native treasury inflows into WBNB and accrues both ledgers", async function () {
     const nano = await deploy("MockERC20", "NANO", "NANO", 18);
     const usdt = await deploy("MockERC20", "USDT", "USDT", 18);
     const wbnb = await deploy("MockWBNB");
+    const feed = await deploy("MockPriceFeed", 8, 200_000_000_000n);
     const sink = await deploy("MockFeeSink");
-    const router = await deploy("MockV2Router");
-    const vault = await deploy("NanoMMVault", await sink.getAddress(), await nano.getAddress(), await wbnb.getAddress(), await router.getAddress(), await router.getAddress(), await router.getAddress());
+    const factory = await deploy("NanoDexFactory", await sink.getAddress());
+    const router = await deploy("NanoDexRouter", await factory.getAddress(), await wbnb.getAddress());
     const splitter = await deploy("NanoTreasurySplitter", alice.address, await nano.getAddress(), await usdt.getAddress());
-    const adapters = [];
-    for (let i = 0; i < 3; i++) {
-      const adapter = await deploy("MockLiquidityAdapter", await nano.getAddress());
-      await nano.transfer(await adapter.getAddress(), E("10000"));
-      adapters.push(adapter);
-    }
-    await splitter.configureAdapters(...await Promise.all(adapters.map(a => a.getAddress())));
-    await splitter.setMMVault(await vault.getAddress());
-    expect(await splitter.ADMIN_BPS()).eq(5000n);
-    expect(await splitter.NANOSWAP_LP_BPS()).eq(1250n);
-    expect(await splitter.PANCAKESWAP_LP_BPS()).eq(1250n);
-    expect(await splitter.BISWAP_LP_BPS()).eq(1250n);
-    expect(await splitter.MMVAULT_BPS()).eq(1250n);
-    expect(await splitter.ADMIN_BPS()+await splitter.NANOSWAP_LP_BPS()+await splitter.PANCAKESWAP_LP_BPS()+await splitter.BISWAP_LP_BPS()+await splitter.MMVAULT_BPS()).eq(10000n);
-    await usdt.transfer(await splitter.getAddress(), E("100000"));
-    await splitter.distributeTreasury();
-    expect(await usdt.balanceOf(alice.address)).eq(E("50000"));
-    expect(await usdt.balanceOf(await adapters[0].getAddress())).eq(E("12500"));
-    expect(await usdt.balanceOf(await adapters[1].getAddress())).eq(E("12500"));
-    expect(await usdt.balanceOf(await adapters[2].getAddress())).eq(E("12500"));
-    expect(await usdt.balanceOf(await vault.getAddress())).eq(E("12500"));
-    expect(await usdt.balanceOf(await splitter.getAddress())).eq(0n);
-    expect(await nano.balanceOf(DEAD)).eq(E("3750"));
+    await splitter.configureSettlement(await wbnb.getAddress(), await router.getAddress(), await feed.getAddress(), 100, 86400);
+    await owner.sendTransaction({ to: await splitter.getAddress(), value: E("1") });
+    expect(await wbnb.balanceOf(await splitter.getAddress())).eq(E("1"));
+    expect(await splitter.devAccruedWbnb()).eq(E("0.5"));
+    expect(await splitter.ecosystemAccruedWbnb()).eq(E("0.5"));
   });
 
   it("executes deployAll.js on a local Hardhat network without external addresses and writes all deployment wiring", async function () {
