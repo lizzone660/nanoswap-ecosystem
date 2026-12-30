@@ -99,9 +99,8 @@ describe("NanoHeavyStressSmoke — balanced 100B supply and tri-DEX economics", 
     const devBefore = await ethers.provider.getBalance(owner.address);
     const tx = await controller.connect(alice).buy(0, { value: target * 10000n / 9900n });
     const receipt = await tx.wait();
-    const gasCost = receipt.gasUsed * receipt.gasPrice;
     const devAfter = await ethers.provider.getBalance(owner.address);
-    expect(devAfter + gasCost - devBefore).eq(E("0.35"));
+    expect(devAfter - devBefore).eq(E("0.35"));
     expect(await controller.graduated()).eq(true);
     expect(await nano.postMigrationEnabled()).eq(true);
     expect(await controller.marketReserve()).eq(E("1000000000"));
