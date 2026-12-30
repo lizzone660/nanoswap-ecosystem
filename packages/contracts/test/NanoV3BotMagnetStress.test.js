@@ -224,6 +224,79 @@ describe("NanoSwap V3 bot-magnet engine", function () {
     expect(await usdt.balanceOf(mm.address)).to.equal(before+ethers.parseEther("10"));
   });
 
+  it("executes the authenticated 5x flash-context loop with reserve backstop and 12000-bps health factor",async function(){
+    const {owner,trader,wbnb,usdt,treasury,pool,id,deploy}=await fixture();
+    const engine=await deploy("NanoV3YieldAndSocialEngine",wbnb.target,usdt.target,treasury.target,"0x000000000000000000000000000000000000dEaD");
+    const derivatives=await deploy("NanoV3DerivativesAndIntents",wbnb.target,treasury.target,owner.address);
+    const adapter=await deploy("NanoV3YieldAdapter",engine.target,pool.target,derivatives.target,treasury.target,wbnb.target);
+    await adapter.setStrategyPool(id,1,1);
+    await engine.setLeverageAdapter(adapter.target);
+    await wbnb.approve(adapter.target,ethers.parseEther("1"));
+    await adapter.depositLendingReserve(ethers.parseEther("1"));
+    const vault=await engine.createAlmVault.staticCall(wbnb.target);await engine.createAlmVault(wbnb.target);
+    await wbnb.approve(engine.target,ethers.parseEther("0.2"));
+    const before=await wbnb.balanceOf(engine.target);
+    await engine.executeFlashLeverageLoop(vault,ethers.parseEther("0.1"),5);
+    expect(await wbnb.balanceOf(engine.target)).to.equal(before+ethers.parseEther("0.1"));
+    expect((await engine.vaults(vault)).totalAssets).to.equal(ethers.parseEther("0.1"));
+    expect(await adapter.lendingReserve()).to.be.lt(ethers.parseEther("1"));
+  });
+
+  it("performs slippage-protected native buyback-and-burn through the singleton pool",async function(){
+    const {owner,wbnb,usdt,pool,id,deploy}=await fixture();
+    const engine=await deploy("NanoV3YieldAndSocialEngine",wbnb.target,usdt.target,await (await deploy("MockFeeSink")).getAddress(),"0x000000000000000000000000000000000000dEaD");
+    const derivatives=await deploy("NanoV3DerivativesAndIntents",wbnb.target,await (await deploy("MockFeeSink")).getAddress(),owner.address);
+    const adapter=await deploy("NanoV3YieldAdapter",engine.target,pool.target,derivatives.target,await (await deploy("MockFeeSink")).getAddress(),wbnb.target);
+    await wbnb.approve(adapter.target,ethers.parseEther("0.1"));
+    const before=await usdt.balanceOf("0x000000000000000000000000000000000000dEaD");
+    await adapter.settleBuybackAuction(id,ethers.parseEther("0.1"),1);
+    expect(await usdt.balanceOf("0x000000000000000000000000000000000000dEaD")).to.be.gt(before);
+  });
+
+  it("issues transferable PT/YT ERC20 receipts, redeems paired receipts and compounds ALM yield",async function(){
+    const {owner,trader,mm,wbnb,usdt,treasury,deploy}=await fixture();
+    const engine=await deploy("NanoV3YieldAndSocialEngine",wbnb.target,usdt.target,treasury.target,"0x000000000000000000000000000000000000dEaD");
+    const derivatives=await deploy("NanoV3DerivativesAndIntents",wbnb.target,treasury.target,owner.address);
+    const adapter=await deploy("NanoV3YieldAdapter",engine.target,(await deploy("NanoV3SingletonPool",wbnb.target,treasury.target)).target,derivatives.target,treasury.target,wbnb.target);
+    const vault=await engine.connect(trader).createAlmVault.staticCall(usdt.target);await engine.connect(trader).createAlmVault(usdt.target);
+    await adapter.createReceiptPair(vault);
+    await usdt.mint(trader.address,ethers.parseEther("20"));
+    await usdt.connect(trader).approve(adapter.target,ethers.parseEther("20"));
+    await adapter.connect(trader).depositPtYt(vault,ethers.parseEther("10"));
+    const pair=await adapter.receiptPairs(vault);
+    const pt=await ethers.getContractAt("NanoV3ReceiptToken",pair.pt);
+    const yt=await ethers.getContractAt("NanoV3ReceiptToken",pair.yt);
+    await pt.connect(trader).transfer(mm.address,ethers.parseEther("10"));
+    await yt.connect(trader).transfer(mm.address,ethers.parseEther("10"));
+    await adapter.connect(mm).redeemPtYt(vault,ethers.parseEther("10"));
+    expect(await usdt.balanceOf(mm.address)).to.equal(ethers.parseEther("10"));
+    await usdt.connect(trader).approve(engine.target,ethers.parseEther("5"));
+    await engine.connect(trader).depositAlm(vault,ethers.parseEther("5"));
+    await engine.connect(trader).recordAlmYield(vault,ethers.parseEther("2"));
+    expect(await adapter.compoundAlmYield(vault)).to.equal(ethers.parseEther("2"));
+  });
+
+  it("funds and adjusts an oracle-priced opposing perp hedge through the adapter role",async function(){
+    const {owner,trader,wbnb,usdt,treasury,deploy}=await fixture();
+    const engine=await deploy("NanoV3YieldAndSocialEngine",wbnb.target,usdt.target,treasury.target,"0x000000000000000000000000000000000000dEaD");
+    const pool=await deploy("NanoV3SingletonPool",wbnb.target,treasury.target);
+    const derivatives=await deploy("NanoV3DerivativesAndIntents",wbnb.target,treasury.target,owner.address);
+    const adapter=await deploy("NanoV3YieldAdapter",engine.target,pool.target,derivatives.target,treasury.target,wbnb.target);
+    await derivatives.setAuthorizedHedgeAdapter(adapter.target,true);
+    await derivatives.setOraclePriceWbnb(ethers.parseEther("600"));
+    await wbnb.transfer(trader.address,ethers.parseEther("0.3"));
+    await wbnb.connect(trader).approve(adapter.target,ethers.parseEther("0.3"));
+    const vault=1;
+    const key=await adapter.connect(trader).rebalanceDeltaNeutral.staticCall(vault,owner.address,77,ethers.parseEther("0.1"),ethers.parseEther("0.1"),2,true);
+    await adapter.connect(trader).rebalanceDeltaNeutral(vault,owner.address,77,ethers.parseEther("0.1"),ethers.parseEther("0.1"),2,true);
+    expect((await derivatives.positions(key)).isLong).to.equal(false);
+    await derivatives.setOraclePriceWbnb(ethers.parseEther("610"));
+    const key2=await adapter.connect(trader).rebalanceDeltaNeutral.staticCall(vault,owner.address,77,ethers.parseEther("0.1"),ethers.parseEther("0.15"),3,true);
+    await adapter.connect(trader).rebalanceDeltaNeutral(vault,owner.address,77,ethers.parseEther("0.1"),ethers.parseEther("0.15"),3,true);
+    expect((await derivatives.positions(key2)).open).to.equal(true);
+    await adapter.closeDeltaNeutralHedge(vault);
+  });
+
   it("settles a funded buyback auction permissionlessly and burns the purchased token",async function(){
     const {owner,trader,wbnb,usdt,treasury,deploy}=await fixture();
     const dead="0x000000000000000000000000000000000000dEaD";
