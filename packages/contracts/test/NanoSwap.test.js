@@ -26,7 +26,7 @@ describe("NanoSwap Milestone 2",function(){
   await l.setTokenDeployer(await curveTokenDeployer0.getAddress());
   expect(await l.PROMO_COUNT()).eq(50n);expect(await l.curveFeeBpsForIndex(50)).eq(0);expect(await l.curveFeeBpsForIndex(51)).eq(25);expect(await l.curveFeeBpsForIndex(5999)).eq(25);
   expect(await l.migrationFeeUsdE8ForIndex(50)).eq(5000000000n);expect(await l.migrationFeeUsdE8ForIndex(51)).eq(5000000000n);
-  const v=await l.minimumDevBuyWei(),promo=await l.minimumPromoDevBuyWei();expect(v).eq(E("0.005"));expect(promo).eq(E("0.0125"));await expect(l.connect(bob).createToken("Underpaid","LOW",E("1000000000"),0,0,0,{value:promo-1n})).revertedWith("PROMO_DEV_BUY");await l.connect(alice).createToken("One","ONE",E("1000000000"),0,0,0,{value:promo});await l.connect(alice).createToken("Two","TWO",E("1000000000"),0,0,0,{value:promo});
+  const v=await l.minimumDevBuyWei(),promo=await l.minimumPromoDevBuyWei();expect(v).eq(E("0.005"));expect(promo).eq(E("0.005"));await expect(l.connect(bob).createToken("Underpaid","LOW",E("1000000000"),0,0,0,{value:promo-1n})).revertedWith("PROMO_DEV_BUY");await l.connect(alice).createToken("One","ONE",E("1000000000"),0,0,0,{value:promo});await l.connect(alice).createToken("Two","TWO",E("1000000000"),0,0,0,{value:promo});
   await expect(l.connect(alice).createToken("Three","THR",E("1000000"),0,0,0,{value:v})).revertedWith("FREE_LIMIT");
   await l.pause();await expect(l.connect(bob).createToken("Paused","P","1000000",0,0,0,{value:v})).reverted;
  });

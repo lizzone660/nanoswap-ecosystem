@@ -129,7 +129,17 @@ contract NanoMMVault is Ownable,ReentrancyGuard {
  }
  function _swapRouter(address r,address ti,address to,uint256 amount,uint256 minOut,uint256 deadline) private returns(uint256 out){
   require(block.timestamp<=deadline&&amount>0&&ti!=to,"SWAP_ARGS");
-  address pair=INanoMMFactory(INanoMMRouter(r).factory()).getPair(ti,to);require(pair!=address(0),"PAIR");
+  (bool factoryOk,bytes memory factoryData)=r.staticcall(abi.encodeWithSignature("factory()"));
+  if(!factoryOk||factoryData.length<32){
+   uint256 beforeLegacyOut=IERC20(to).balanceOf(address(this));
+   (bool legacyOk,bytes memory legacyData)=r.call(abi.encodeWithSignature("swapExactTokensForTokens(uint256,uint256,address[],address,uint256)",amount,minOut,_path(ti,to),address(this),deadline));
+   if(!legacyOk){assembly{revert(add(legacyData,32),mload(legacyData))}}
+   if(legacyData.length==32)out=abi.decode(legacyData,(uint256));
+   else if(legacyData.length>=96){uint256[] memory legacyAmounts=abi.decode(legacyData,(uint256[]));require(legacyAmounts.length>=2,"ROUTER_RESULT");out=legacyAmounts[legacyAmounts.length-1];}
+   else out=IERC20(to).balanceOf(address(this))-beforeLegacyOut;
+   require(out>=minOut,"SLIPPAGE");return out;
+  }
+  address pair=INanoMMFactory(abi.decode(factoryData,(address))).getPair(ti,to);require(pair!=address(0),"PAIR");
   (bool customPair,bytes memory feeProbe)=pair.staticcall(abi.encodeWithSignature("swapFeeBps()"));
   if(!customPair||feeProbe.length<32){
    uint256 beforeExternalOut=IERC20(to).balanceOf(address(this));

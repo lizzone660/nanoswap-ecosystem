@@ -28,7 +28,7 @@ describe("NanoLaunchpad promotional anti-snipe protections", function () {
   it("keeps the 50 promotional-launch cutoff and enforces the configured oracle-priced initial deposit", async function () {
     expect(await launch.PROMO_COUNT()).eq(50n);
     expect(await launch.minimumDevBuyWei()).eq(E("0.005"));
-    expect(promoMin).eq(E("0.0125"));
+    expect(promoMin).eq(E("0.005"));
     const nextLaunch = await deploy("NanoLaunchpad", await launch.treasury(), await launch.priceFeed(), [owner.address, buyer.address, treasury.address]);
   const curveTokenDeployer1 = await deploy("NanoCurveTokenDeployer");
   await nextLaunch.setTokenDeployer(await curveTokenDeployer1.getAddress());

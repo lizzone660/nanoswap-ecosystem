@@ -308,7 +308,7 @@ it("caps swapback at 0.25% of pool reserve and rejects invalid pairs, over-impac
       const suite = await deploy("NanoCreatorSuite", await launch.getAddress(), await sink.getAddress());
       const fee = await suite.feeInWei(200000000n);
       const devBuy = await launch.minimumPromoDevBuyWei();
-      expect(devBuy).eq(E("0.0125"));
+      expect(devBuy).eq(E("0.005"));
       const tx = await suite.connect(alice).launchBundledToken("Bundle", "BND", E("1000000000"), 0, 0, 200, [bob.address], [E("0.001")], 1, { value: fee + devBuy + E("0.001") });
       const receipt = await tx.wait();
       const event = receipt.logs.map(l => { try { return suite.interface.parseLog(l); } catch { return null; } }).find(x => x && x.name === "TokenBundled");
