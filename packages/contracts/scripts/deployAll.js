@@ -71,8 +71,10 @@ async function main(){
  const v3Pool=await deploy("NanoV3SingletonPool",wbnb,treasury.target);
  const v3Derivatives=await deploy("NanoV3DerivativesAndIntents",wbnb,treasury.target,deployer.address);
  const v3Yield=await deploy("NanoV3YieldAndSocialEngine",wbnb,usdt,treasury.target,"0x000000000000000000000000000000000000dEaD");
- const v3Pools={nanoWbnb:await v3Pool.createPool(await nano.getAddress(),250),usdtWbnb:await v3Pool.createPool(usdt,50)};
- if(usdc) v3Pools.usdcWbnb=await v3Pool.createPool(usdc,50);
+ const v3Pools={};
+ for(const [key,token,fee] of [["nanoWbnb",await nano.getAddress(),250],["usdtWbnb",usdt,50],...(usdc?[["usdcWbnb",usdc,50]]:[])]){
+  await (await v3Pool.createPool(token,fee)).wait();v3Pools[key]=await v3Pool.nextPoolId()-1n;
+ }
  for(const router of [nanoRouter.target,pancake,biswap]){
   await (await defiV2.setRouter(router,true)).wait();
   await (await commerceB2BV2.setRouter(router,true)).wait();
