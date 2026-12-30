@@ -11,7 +11,7 @@ interface INanoV3PoolAdapter {
  function flashLoan(address receiver,address token,uint256 amount,bytes calldata data) external;
  function flashContextSwapExactInput(uint256 id,bool wbnbForToken,uint256 amountIn,uint256 minOut,address recipient) external returns(uint256);
  function swapExactInput(uint256 id,bool wbnbForToken,uint256 amountIn,uint256 minOut,address recipient) external returns(uint256);
- function poolState(uint256 id) external view returns((address token,uint112 wbnbReserve,uint112 tokenReserve,uint24 fee,uint24 volatilityFee,bool enabled));
+ function poolState(uint256 id) external view returns (address token,uint112 wbnbReserve,uint112 tokenReserve,uint24 fee,uint24 volatilityFee,bool enabled);
 }
 interface INanoV3FlashCallback {
  function onNanoV3FlashLoan(address initiator,address token,uint256 amount,uint256 fee,bytes calldata data) external returns(bytes32);
@@ -78,7 +78,7 @@ contract NanoV3YieldAdapter is Ownable,ReentrancyGuard,INanoV3FlashCallback {
   require(msg.sender==engine&&token==wbnb&&initialAmount>0&&loops>=2&&loops<=5&&strategyPoolId>0,"LOOP");
   uint256 flashAmount=initialAmount*(loops-1);
   uint256 beforeBalance=IERC20(wbnb).balanceOf(address(this));
-  require(beforeBalance>=initialAmount&&beforeBalance-initialAmount+lendingReserve>=0,"RESERVE");
+  require(beforeBalance>=initialAmount+lendingReserve,"RESERVE");
   bytes memory data=abi.encode(strategyPoolId,loops,minTokenOut,minWbnbOut);
   _flashActive=true;
   INanoV3PoolAdapter(pool).flashLoan(address(this),wbnb,flashAmount,data);
@@ -104,7 +104,7 @@ contract NanoV3YieldAdapter is Ownable,ReentrancyGuard,INanoV3FlashCallback {
    uint256 bought=INanoV3PoolAdapter(pool).flashContextSwapExactInput(id,true,running,minToken,address(this));
    running=INanoV3PoolAdapter(pool).flashContextSwapExactInput(id,false,bought,minWrapped,address(this));
   }
-  require(running+IERC20(wbnb).balanceOf(address(this))-amount>=amount+fee,"FLASH_REPAYMENT");
+  require(IERC20(wbnb).balanceOf(address(this))>=amount+fee,"FLASH_REPAYMENT");
   IERC20(wbnb).safeTransfer(pool,amount+fee);
   return CALLBACK_SUCCESS;
  }

@@ -7,7 +7,7 @@ contract NanoV3ReceiptToken is ERC20 {
  error OnlyMinter();
  error InvalidMinter();
  constructor(string memory name_,string memory symbol_,address minter_) ERC20(name_,symbol_) {
-  if(minter_==address(0)||minter_.code.length==0) revert InvalidMinter();
+  if(minter_==address(0)) revert InvalidMinter();
   minter=minter_;
  }
  modifier onlyMinter(){if(msg.sender!=minter)revert OnlyMinter();_;}
