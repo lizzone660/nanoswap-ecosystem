@@ -91,19 +91,20 @@ describe("NanoEndToEndMaster â adversarial end-to-end integration", functio
       expect(after).gt(before);
       expect(await controller.reserveWei()).gt(0n);
       expect(await controller.quoteBuy(E("0.01"))).gt(0n);
-      expect(await controller.targetBnbWei()).eq(E("0.66"));
+      expect(await controller.targetBnbWei()).eq(E("1.36"));
       await expect(controller.connect(alice).buy(ethers.MaxUint256, { value: E("0.01") })).reverted;
     });
 
-    it("graduates atomically at the $66K gross target into three $17K BNB + $17K NANO pools plus the project fund with LP burned", async function () {
+    it("graduates atomically at the $136K canonical target with $35K developer allocation and $101K price-neutral tri-DEX LP burned", async function () {
       const { token, wbnb, venues, controller } = await migrationFixture();
       const target = await controller.targetBnbWei();
       const gross = target * 10000n / 9900n;
       await controller.connect(alice).buy(0, { value: gross });
       expect(await controller.graduated()).eq(true);
       expect(await token.postMigrationEnabled()).eq(true);
-      expect(await controller.VENUE_BNB_USD()).eq(E("17000"));
-      expect(await controller.VENUE_NANO_USD()).eq(E("17000"));
+      expect(await controller.TARGET_USD()).eq(E("136000"));
+      expect(await controller.PROJECT_MANAGEMENT_USD()).eq(E("35000"));
+      expect(await controller.LIQUIDITY_GRADUATION_USD()).eq(E("101000"));
       expect(await controller.BURN_RESERVE()).eq(E("92000000000"));
       expect(await controller.REWARD_RESERVE()).eq(E("500000000"));
       expect(await controller.LIQUIDITY_RESERVE()).eq(E("1500000000"));
