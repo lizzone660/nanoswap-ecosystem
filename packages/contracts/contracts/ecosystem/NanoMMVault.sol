@@ -6,8 +6,17 @@ import "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 interface INanoMMRouter {
+ function factory() external view returns(address);
  function getAmountsOut(uint256,address[] calldata) external view returns(uint256[] memory);
-
+}
+interface INanoMMFactory { function getPair(address,address) external view returns(address); }
+interface INanoMMPair {
+ function token0() external view returns(address);
+ function token1() external view returns(address);
+ function getReserves() external view returns(uint112,uint112,uint32);
+ function swapFeeBps() external view returns(uint16);
+ function feeExempt(address) external view returns(bool);
+ function swap(address,uint256,address,address) external returns(uint256);
 }
 contract NanoMMVault is Ownable,ReentrancyGuard {
  using SafeERC20 for IERC20;
@@ -56,7 +65,7 @@ contract NanoMMVault is Ownable,ReentrancyGuard {
   require(bestBuyOut>0&&bestSellOut>=amountIn+minProfit,"NO_ARBITRAGE");
   uint256 beforeB=IERC20(tokenB).balanceOf(address(this));
   IERC20(tokenA).forceApprove(buyRouter,amountIn);
-  _swapRouter(buyRouter,tokenA,tokenB,amountIn,bestBuyOut*9950/10000,deadline);
+  _swapRouter(buyRouter,tokenA,tokenB,amountIn,bestBuyOut*9200/10000,deadline);
   IERC20(tokenA).forceApprove(buyRouter,0);
   uint256 bought=IERC20(tokenB).balanceOf(address(this))-beforeB;require(bought>0,"ZERO_BUY");
   IERC20(tokenB).forceApprove(sellRouter,bought);
@@ -86,7 +95,7 @@ contract NanoMMVault is Ownable,ReentrancyGuard {
    uint256 beforeAsset=IERC20(token).balanceOf(address(this));
    IERC20(wbnb).forceApprove(buyRouter,wbnbIn);
    uint256[] memory q=INanoMMRouter(buyRouter).getAmountsOut(wbnbIn,_path(wbnb,token));require(q.length==2&&q[1]>0,"TOKEN_BUY_QUOTE");
-   _swapRouter(buyRouter,wbnb,token,wbnbIn,q[1]*9950/10000,block.timestamp+300);
+   _swapRouter(buyRouter,wbnb,token,wbnbIn,q[1]*9200/10000,block.timestamp+300);
    IERC20(wbnb).forceApprove(buyRouter,0);
    uint256 bought=IERC20(token).balanceOf(address(this))-beforeAsset;require(bought>0,"TOKEN_BUY_ZERO");
    tokenWbnbReserves[token]=reserve-wbnbIn;totalAllocatedWbnb-=wbnbIn;tokenAssetReserves[token]=assetReserve+bought;
@@ -118,10 +127,26 @@ contract NanoMMVault is Ownable,ReentrancyGuard {
   require(out>=m,"MIN_OUT");emit Rebalanced(k,r,ti,to,a,out);
  }
  function _swapRouter(address r,address ti,address to,uint256 amount,uint256 minOut,uint256 deadline) private returns(uint256 out){
-  (bool ok,bytes memory data)=r.call(abi.encodeWithSignature("swapExactTokensForTokens(uint256,uint256,address[],address,uint256)",amount,minOut,_path(ti,to),address(this),deadline));
-  if(!ok){assembly{revert(add(data,32),mload(data))}}
-  if(data.length==32) out=abi.decode(data,(uint256));
-  else {uint256[] memory amounts=abi.decode(data,(uint256[]));require(amounts.length>=2,"ROUTER_RESULT");out=amounts[amounts.length-1];}
+  require(block.timestamp<=deadline&&amount>0&&ti!=to,"SWAP_ARGS");
+  address pair=INanoMMFactory(INanoMMRouter(r).factory()).getPair(ti,to);require(pair!=address(0),"PAIR");
+  uint256 beforeOut=IERC20(to).balanceOf(address(this));
+  // Transfer first, then read reserves: taxed-token hooks may route treasury fees through this pair.
+  IERC20(ti).safeTransfer(pair,amount);
+  (uint112 reserve0,uint112 reserve1,)=INanoMMPair(pair).getReserves();
+  address token0=INanoMMPair(pair).token0();
+  uint256 reserveIn=ti==token0?uint256(reserve0):uint256(reserve1);
+  uint256 reserveOut=ti==token0?uint256(reserve1):uint256(reserve0);
+  require((ti==token0||ti==INanoMMPair(pair).token1())&&reserveIn>0&&reserveOut>0,"PAIR_RESERVES");
+  uint256 pairBalance=IERC20(ti).balanceOf(pair);require(pairBalance>reserveIn,"NO_INPUT");
+  uint256 actualIn=pairBalance-reserveIn;
+  uint256 feeBps=(ti==wbnb&&!INanoMMPair(pair).feeExempt(address(this)))?INanoMMPair(pair).swapFeeBps():0;
+  uint256 fee=actualIn*feeBps/10_000;
+  uint256 netIn=actualIn-fee;
+  uint256 amountOut=netIn*reserveOut/(reserveIn+netIn);
+  require(amountOut>0&&amountOut>=minOut,"SLIPPAGE");
+  INanoMMPair(pair).swap(ti,amountOut,address(this),address(this));
+  out=IERC20(to).balanceOf(address(this))-beforeOut;
+  require(out>=minOut,"SLIPPAGE");
  }
  receive() external payable {}
 }
