@@ -30,6 +30,18 @@ contract NanoV3YieldAndSocialEngine is Ownable,ReentrancyGuard {
  mapping(uint256=>CopyVault) public copyVaults; mapping(uint256=>BridgeEscrow) public bridgeEscrows;
  mapping(address=>Twap) public twaps; mapping(uint256=>ServiceListing) public services;
  mapping(address=>uint256) public userNonces; mapping(address=>bool) public authorizedRelayers; mapping(address=>bool) public twapPublishers;
+ mapping(uint256=>uint256) public accruedAlmYield;
+ mapping(uint256=>mapping(address=>uint256)) public principalTokenBalance;
+ mapping(uint256=>mapping(address=>uint256)) public yieldTokenBalance;
+ mapping(uint256=>uint256) public ptYtReserve;
+ mapping(uint256=>int256) public deltaNeutralFunding;
+ mapping(address=>uint256) public healthFactorBps;
+ mapping(uint256=>bool) public healthFactorLiquidation;
+ struct BuybackAuction { address seller; address nano; uint128 nanoAmount; uint128 wbnbProceeds; uint64 deadline; bool settled; }
+ mapping(uint256=>BuybackAuction) public buybackAuctions;
+ bytes32 private immutable BRIDGE_DOMAIN_SEPARATOR;
+ bytes32 private constant BRIDGE_TYPEHASH=keccak256("BridgeRelease(uint256 escrowId,address sender,address recipient,bytes32 destination,address asset,uint128 amount,uint64 expiry,uint256 chainId,address verifyingContract)");
+
  event VaultCreated(uint256 indexed id,address asset,address manager);
  event VaultDeposit(uint256 indexed id,address indexed user,uint256 assets,uint256 shares);
  event VaultWithdraw(uint256 indexed id,address indexed user,uint256 assets,uint256 shares);
@@ -47,6 +59,7 @@ contract NanoV3YieldAndSocialEngine is Ownable,ReentrancyGuard {
  constructor(address wrapped,address stable,address feeTreasury,address burnAddress) Ownable(msg.sender) {
   require(wrapped.code.length>0&&stable.code.length>0&&feeTreasury.code.length>0&&burnAddress!=address(0),"CONFIG");
   wbnb=wrapped;usdt=stable;treasury=feeTreasury;dead=burnAddress;twapPublishers[msg.sender]=true;
+  BRIDGE_DOMAIN_SEPARATOR=keccak256(abi.encode(keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"),keccak256("NanoSwap V3 Bridge"),keccak256("1"),block.chainid,address(this)));
  }
  function _fee(uint256 amount) internal returns(uint256 fee){fee=amount*SERVICE_FEE_BPS/BPS;if(fee>0){IERC20(wbnb).safeTransfer(treasury,fee);INanoV3YieldFeeSink(treasury).notifyFee(wbnb,fee);emit FeePaid(address(this),fee);}}
  // 1. ALM vault deposits and withdrawals; strategy rebalancing is manager-operated off-chain.
@@ -58,7 +71,7 @@ contract NanoV3YieldAndSocialEngine is Ownable,ReentrancyGuard {
  // 4. Permissionless Dutch auction with linearly declining WBNB price.
  function createLiquidationAuction(address asset,uint128 amount,uint128 startPrice,uint128 endPrice,uint64 duration) external returns(uint256 id){require(asset.code.length>0&&amount>0&&startPrice>=endPrice&&endPrice>0&&duration>0,"AUCTION");IERC20(asset).safeTransferFrom(msg.sender,address(this),amount);id=nextId++;auctions[id]=Auction(msg.sender,asset,amount,startPrice,endPrice,uint64(block.timestamp),duration,false);emit AuctionCreated(id,msg.sender,amount,startPrice,endPrice);}
  function auctionPrice(uint256 id) public view returns(uint256){Auction memory a=auctions[id];require(a.startAt>0,"AUCTION");uint256 elapsed=block.timestamp-a.startAt;if(elapsed>=a.duration)return a.endPrice;return uint256(a.startPrice)-(uint256(a.startPrice-a.endPrice)*elapsed/a.duration);}
- function takeAuction(uint256 id) external nonReentrant {Auction storage a=auctions[id];require(!a.settled&&a.startAt>0,"SETTLED");uint256 price=auctionPrice(id);a.settled=true;IERC20(wbnb).safeTransferFrom(msg.sender,a.seller,price);IERC20(a.asset).safeTransfer(msg.sender,a.amount);emit AuctionFilled(id,msg.sender,price);}
+ function takeAuction(uint256 id) external nonReentrant {Auction storage a=auctions[id];require(!a.settled&&a.startAt>0,"SETTLED");if(healthFactorLiquidation[id])require(healthFactorBps[a.seller]<BPS,"HEALTHY");uint256 price=auctionPrice(id);a.settled=true;IERC20(wbnb).safeTransferFrom(msg.sender,a.seller,price);IERC20(a.asset).safeTransfer(msg.sender,a.amount);emit AuctionFilled(id,msg.sender,price);}
  // 5. Fast-lane endpoint charges 5 bps (0.05%) to treasury.
  function fastLane(address target,bytes calldata data,uint256 fee) external returns(bytes memory result){require(target.code.length>0&&fee>0,"FASTLANE");IERC20(wbnb).safeTransferFrom(msg.sender,treasury,fee);INanoV3YieldFeeSink(treasury).notifyFee(wbnb,fee);(bool ok,bytes memory out)=target.call(data);require(ok,"TARGET");return out;}
  // 6. Anti-rug escrow vesting marketplace.
@@ -90,4 +103,75 @@ contract NanoV3YieldAndSocialEngine is Ownable,ReentrancyGuard {
  // 13. B2B white-label liquidity service registry.
  function registerService(bytes32 metadataHash,uint128 fee) external returns(uint256 id){require(metadataHash!=bytes32(0)&&fee>0,"SERVICE");id=nextId++;services[id]=ServiceListing(msg.sender,metadataHash,fee,true);emit ServiceRegistered(id,msg.sender,metadataHash);}
  function deactivateService(uint256 id) external {require(services[id].provider==msg.sender,"PROVIDER");services[id].active=false;}
+
+ // ALM yield is separately funded and only then capitalized into the vault share price.
+ function recordAlmYield(uint256 id,uint128 amount) external nonReentrant {
+  Vault storage v=vaults[id];require(v.enabled&&amount>0&&(msg.sender==v.manager||msg.sender==owner()),"MANAGER");
+  IERC20(v.asset).safeTransferFrom(msg.sender,address(this),amount);accruedAlmYield[id]+=amount;
+ }
+ function compoundAlmYield(uint256 id) external returns(uint256 compounded) {
+  Vault storage v=vaults[id];require(v.enabled&&v.totalShares>0,"VAULT");
+  compounded=accruedAlmYield[id];require(compounded>0,"NO_YIELD");accruedAlmYield[id]=0;
+  v.totalAssets+=uint128(compounded);
+ }
+ // Atomic leverage is delegated to an explicitly configured audited strategy adapter.
+ address public leverageAdapter;
+ function setLeverageAdapter(address adapter) external onlyOwner {require(adapter.code.length>0,"ADAPTER");leverageAdapter=adapter;}
+ function executeFlashLeverageLoop(uint256 id,uint256 initialAmount,uint8 loops) external nonReentrant returns(uint256 collateralValue,uint256 debtValue) {
+  Vault storage v=vaults[id];require(v.enabled&&v.asset==wbnb&&leverageAdapter!=address(0)&&initialAmount>0&&loops>0&&loops<=5,"LEVERAGE");
+  IERC20(wbnb).safeTransferFrom(msg.sender,leverageAdapter,initialAmount);
+  (bool ok,bytes memory out)=leverageAdapter.call(abi.encodeWithSignature("executeLoop(address,uint256,uint8)",wbnb,initialAmount,loops));
+  require(ok&&out.length==64,"ADAPTER_CALL");(collateralValue,debtValue)=abi.decode(out,(uint256,uint256));
+  require(debtValue>0&&collateralValue*BPS/debtValue>=12_000&&collateralValue<=initialAmount*5,"HEALTH_FACTOR");
+  uint256 received=IERC20(wbnb).balanceOf(address(this));require(received>=uint256(v.totalAssets)+collateralValue,"COLLATERAL_NOT_RETURNED");
+  v.totalAssets+=uint128(collateralValue);
+ }
+ function rebalanceDeltaNeutral(uint256 id,int256 fundingDelta) external nonReentrant {
+  Vault storage v=vaults[id];require(v.enabled&&v.asset==wbnb&&msg.sender==v.manager&&fundingDelta!=0,"MANAGER");
+  if(fundingDelta>0){uint256 amount=uint256(fundingDelta);IERC20(wbnb).safeTransferFrom(msg.sender,address(this),amount);v.totalAssets+=uint128(amount);}
+  else {uint256 amount=uint256(-fundingDelta);require(amount<=v.totalAssets,"FUNDING");v.totalAssets-=uint128(amount);IERC20(wbnb).safeTransfer(msg.sender,amount);}
+  deltaNeutralFunding[id]+=fundingDelta;
+ }
+ function mintPtYt(uint256 id,uint256 amount) external nonReentrant {
+  Vault storage v=vaults[id];require(v.enabled&&amount>0&&amount<=type(uint128).max,"PT_YT");
+  IERC20(v.asset).safeTransferFrom(msg.sender,address(this),amount);ptYtReserve[id]+=amount;
+  principalTokenBalance[id][msg.sender]+=amount;yieldTokenBalance[id][msg.sender]+=amount;
+ }
+ function transferPt(uint256 id,address to,uint256 amount) external {
+  require(to!=address(0)&&amount>0&&principalTokenBalance[id][msg.sender]>=amount,"PT");
+  principalTokenBalance[id][msg.sender]-=amount;principalTokenBalance[id][to]+=amount;
+ }
+ function transferYt(uint256 id,address to,uint256 amount) external {
+  require(to!=address(0)&&amount>0&&yieldTokenBalance[id][msg.sender]>=amount,"YT");
+  yieldTokenBalance[id][msg.sender]-=amount;yieldTokenBalance[id][to]+=amount;
+ }
+ function redeemPtYt(uint256 id,uint256 amount) external nonReentrant {
+  require(amount>0&&principalTokenBalance[id][msg.sender]>=amount&&yieldTokenBalance[id][msg.sender]>=amount&&ptYtReserve[id]>=amount,"PT_YT");
+  principalTokenBalance[id][msg.sender]-=amount;yieldTokenBalance[id][msg.sender]-=amount;ptYtReserve[id]-=amount;
+  IERC20(vaults[id].asset).safeTransfer(msg.sender,amount);
+ }
+ function setAccountHealthFactor(address account,uint256 healthFactor) external onlyOwner {require(account!=address(0),"ACCOUNT");healthFactorBps[account]=healthFactor;}
+ function createHealthFactorLiquidationAuction(address asset,uint128 amount,uint128 startPrice,uint128 endPrice,uint64 duration) external returns(uint256 id) {
+  require(healthFactorBps[msg.sender]<BPS,"HEALTHY");id=createLiquidationAuction(asset,amount,startPrice,endPrice,duration);healthFactorLiquidation[id]=true;
+ }
+ function settleBuybackAuction(uint256 id) external nonReentrant {
+  BuybackAuction storage a=buybackAuctions[id];require(!a.settled&&a.deadline>0&&block.timestamp>=a.deadline,"BUYBACK");
+  a.settled=true;IERC20(a.nano).safeTransfer(dead,a.nanoAmount);
+  uint256 fee=uint256(a.wbnbProceeds)*SERVICE_FEE_BPS/BPS;
+  if(fee>0){IERC20(wbnb).safeTransfer(treasury,fee);INanoV3YieldFeeSink(treasury).notifyFee(wbnb,fee);}
+  IERC20(wbnb).safeTransfer(a.seller,uint256(a.wbnbProceeds)-fee);
+ }
+ function createBuybackAuction(address nano,uint128 nanoAmount,uint128 wbnbProceeds,uint64 deadlineAt) external nonReentrant returns(uint256 id) {
+  require(nano.code.length>0&&nanoAmount>0&&wbnbProceeds>0&&deadlineAt>block.timestamp,"BUYBACK");
+  IERC20(nano).safeTransferFrom(msg.sender,address(this),nanoAmount);IERC20(wbnb).safeTransferFrom(msg.sender,address(this),wbnbProceeds);
+  id=nextId++;buybackAuctions[id]=BuybackAuction(msg.sender,nano,nanoAmount,wbnbProceeds,deadlineAt,false);
+ }
+ function completeBridgeEscrowWithAttestations(uint256 id,bytes[] calldata signatures) external nonReentrant {
+  BridgeEscrow storage b=bridgeEscrows[id];require(!b.completed&&b.expiry>block.timestamp&&signatures.length>=2,"BRIDGE");
+  bytes32 structHash=keccak256(abi.encode(BRIDGE_TYPEHASH,id,b.sender,b.recipient,b.destination,b.asset,b.amount,b.expiry,block.chainid,address(this)));
+  bytes32 digest=keccak256(abi.encodePacked("\\x19\\x01",BRIDGE_DOMAIN_SEPARATOR,structHash));
+  address previous=address(0);
+  for(uint256 i;i<signatures.length;i++){address signer=digest.recover(signatures[i]);require(signer>previous&&authorizedRelayers[signer],"RELAYER_SET");previous=signer;}
+  b.completed=true;IERC20(b.asset).safeTransfer(b.recipient,b.amount);emit BridgeEscrowCompleted(id);
+ }
 }
