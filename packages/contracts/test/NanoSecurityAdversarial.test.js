@@ -143,4 +143,51 @@ describe("NanoSwap adversarial security regressions", function () {
     await expect(engine.connect(relayer).gaslessUSDT(user.address, target.target, callData, E("0.02"), 1, deadline, alteredFeeSignature)).to.be.revertedWith("SIGNATURE");
   });
 
+  it("keeps V3 net liquidity reserves separate from exact WBNB fee credits in both swap directions", async function () {
+    const [owner, trader] = await ethers.getSigners();
+    const placeholderNano = await deploy("MockERC20", "Placeholder", "PH", 18);
+    const usdt = await deploy("MockERC20", "Tether", "USDT", 18);
+    const token = await deploy("MockERC20", "V3 Token", "V3T", 18);
+    const wbnb = await deploy("MockWBNB");
+    const router = await deploy("MockV2Router");
+    const feed = await deploy("AdversarialChainlinkFeed", 8, 200000000000n);
+    const treasury = await deploy("NanoTreasurySplitter", owner.address, await placeholderNano.getAddress(), await usdt.getAddress());
+    await treasury.configureSettlement(await wbnb.getAddress(), await router.getAddress(), await feed.getAddress(), 100, 86400);
+    const pool = await deploy("NanoV3SingletonPool", await wbnb.getAddress(), await treasury.getAddress());
+    const poolId = await pool.createPool.staticCall(await token.getAddress(), 250);
+    await pool.createPool(await token.getAddress(), 250);
+    await wbnb.deposit({ value: E("100") });
+    await wbnb.approve(await pool.getAddress(), E("100"));
+    await token.approve(await pool.getAddress(), E("1000000"));
+    await pool.addLiquidity(poolId, E("100"), E("1000000"));
+
+    const firstFee = E("1") * 250n / 1_000_000n;
+    const firstReserve = await pool.pools(poolId);
+    await wbnb.connect(trader).deposit({ value: E("1") });
+    await wbnb.connect(trader).approve(await pool.getAddress(), E("1"));
+    await pool.connect(trader).swapExactInput(poolId, true, E("1"), 0, trader.address);
+    const afterBuy = await pool.pools(poolId);
+    expect(afterBuy.wbnbReserve).eq(firstReserve.wbnbReserve + E("1") - firstFee);
+    expect(await wbnb.balanceOf(await treasury.getAddress())).eq(firstFee);
+    expect(await treasury.devAccruedWbnb()).eq(firstFee / 2n);
+    expect(await treasury.ecosystemAccruedWbnb()).eq(firstFee / 2n);
+
+    const sellAmount = E("1000");
+    const beforeSell = await pool.pools(poolId);
+    const grossOut = sellAmount * beforeSell.wbnbReserve / (beforeSell.tokenReserve + sellAmount);
+    const secondFee = grossOut * 250n / 1_000_000n;
+    const secondOut = grossOut - secondFee;
+    const treasuryBeforeSell = await wbnb.balanceOf(await treasury.getAddress());
+    const devBeforeSell = await treasury.devAccruedWbnb();
+    const userBeforeSell = await wbnb.balanceOf(trader.address);
+    await token.connect(trader).approve(await pool.getAddress(), sellAmount);
+    await pool.connect(trader).swapExactInput(poolId, false, sellAmount, 0, trader.address);
+    const afterSell = await pool.pools(poolId);
+    expect(afterSell.wbnbReserve).eq(beforeSell.wbnbReserve - grossOut);
+    expect(await wbnb.balanceOf(await treasury.getAddress())).eq(treasuryBeforeSell + secondFee);
+    expect(await wbnb.balanceOf(trader.address)).eq(userBeforeSell + secondOut);
+    expect(await treasury.devAccruedWbnb()).eq(devBeforeSell + secondFee / 2n);
+    expect(await treasury.ecosystemAccruedWbnb()).eq(firstFee / 2n + secondFee / 2n);
+  });
+
 });
