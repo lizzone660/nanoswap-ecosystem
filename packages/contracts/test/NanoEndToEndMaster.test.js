@@ -277,11 +277,11 @@ it("caps swapback at 0.25% of pool reserve and rejects invalid pairs, over-impac
       expect(await launch.PROMO_COUNT()).eq(50n);
       expect(await launch.FREE_PER_WALLET()).eq(2n);
       expect(await launch.curveFeeBpsForIndex(1)).eq(0n);
-      expect(await launch.curveFeeBpsForIndex(200)).eq(0n);
-      expect(await launch.curveFeeBpsForIndex(201)).eq(25n);
+      expect(await launch.curveFeeBpsForIndex(50)).eq(0n);
+      expect(await launch.curveFeeBpsForIndex(51)).eq(25n);
       expect(await launch.curveFeeBpsForIndex(5999)).eq(25n);
-      expect(await launch.migrationFeeUsdE8ForIndex(200)).eq(150000000n);
-      expect(await launch.migrationFeeUsdE8ForIndex(201)).eq(200000000n);
+      expect(await launch.migrationFeeUsdE8ForIndex(50)).eq(5000000000n);
+      expect(await launch.migrationFeeUsdE8ForIndex(51)).eq(5000000000n);
       const minBuy = await launch.minimumDevBuyWei();
       const promoMinBuy = await launch.minimumPromoDevBuyWei();
       expect(minBuy).eq(E("0.005"));
@@ -451,30 +451,15 @@ it("gives zero cashback eligibility to zero-fee stablecoin routes and enforces H
     });
   });
 
-  describe("H. Treasury 50/12.5/12.5/12.5/12.5 distribution and MM vault access control", function () {
-    it("splits 50% admin and 12.5% each to NanoSwap LP, PancakeSwap LP, Biswap LP and MM vault", async function () {
+  describe("H. Treasury WBNB ledger and MM vault access control", function () {
+    it("exposes normalized WBNB ledgers and removes the legacy distributeTreasury path", async function () {
       const nano = await deploy("MockERC20", "NANO", "NANO", 18);
       const usdt = await deploy("MockERC20", "USDT", "USDT", 18);
-      const sink = await deploy("MockFeeSink");
-      const router = await deploy("MockV2Router");
-      const vault = await deploy("NanoMMVault", await sink.getAddress(), await nano.getAddress(), await usdt.getAddress(), await router.getAddress(), await router.getAddress(), await router.getAddress());
       const splitter = await deploy("NanoTreasurySplitter", alice.address, await nano.getAddress(), await usdt.getAddress());
-      const adapters = [];
-      for (let i = 0; i < 3; i++) {
-        const adapter = await deploy("MockLiquidityAdapter", await nano.getAddress());
-        adapters.push(adapter);
-        await nano.transfer(await adapter.getAddress(), E("1000"));
-      }
-      await splitter.configureAdapters(...await Promise.all(adapters.map(a => a.getAddress())));
-      await splitter.setMMVault(await vault.getAddress());
-      await usdt.transfer(await splitter.getAddress(), E("100"));
-      await splitter.distributeTreasury();
-      expect(await usdt.balanceOf(alice.address)).eq(E("50"));
-      expect(await usdt.balanceOf(await vault.getAddress())).eq(E("12.5"));
-      expect(await usdt.balanceOf(await adapters[0].getAddress())).eq(E("12.5"));
-      expect(await usdt.balanceOf(await adapters[1].getAddress())).eq(E("12.5"));
-      expect(await usdt.balanceOf(await adapters[2].getAddress())).eq(E("12.5"));
-      expect(await nano.balanceOf(DEAD)).eq(E("3.75"));
+      expect(await splitter.devAccruedWbnb()).eq(0n);
+      expect(await splitter.ecosystemAccruedWbnb()).eq(0n);
+      expect(splitter.interface.fragments.some(f => f.type === "function" && f.name === "distributeTreasury")).eq(false);
+      await expect(splitter.connect(bob).claimDevRevenue()).revertedWith("ADMIN_ONLY");
     });
 
     it("restricts MM vault rebalancing to owner/keepers and allowlisted routers", async function () {
