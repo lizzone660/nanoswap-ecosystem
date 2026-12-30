@@ -98,6 +98,7 @@ describe("NanoSwap V3 bot-magnet engine", function () {
     await engine.connect(trader).depositAlm(vaultId,ethers.parseEther("50"));
     expect(await engine.shares(vaultId,trader.address)).to.equal(ethers.parseEther("50"));
     const unlock=BigInt((await ethers.provider.getBlock("latest")).timestamp+60);
+    await usdt.connect(trader).approve(engine.target,ethers.parseEther("5"));
     const escrowId=await engine.connect(trader).createVestingEscrow.staticCall(mm.address,usdt.target,ethers.parseEther("5"),unlock,unlock+3600n);
     await engine.connect(trader).createVestingEscrow(mm.address,usdt.target,ethers.parseEther("5"),unlock,unlock+3600n);
     const predictionClose=BigInt((await ethers.provider.getBlock("latest")).timestamp+300);
