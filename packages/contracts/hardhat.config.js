@@ -7,7 +7,7 @@ const localRpcUrl=process.env.HARDHAT_LOCAL_RPC_URL||"http://127.0.0.1:8545";
 module.exports={
  solidity:{version:"0.8.26",settings:{optimizer:{enabled:true,runs:200},viaIR:true,evmVersion:"cancun"}},
  networks:{
-  hardhat:{chainId:forkUrl?56:31337,...(accounts.length?{accounts}:{})},
+  hardhat:{chainId:forkUrl?56:31337},
   localhost:{url:localRpcUrl,chainId:forkUrl?56:31337,...(accounts.length?{accounts}:{})},
   bscTestnet:{url:process.env.BSC_TESTNET_RPC_URL||"https://data-seed-prebsc-1-s1.binance.org:8545",chainId:97,accounts},
   bscMainnet:{url:process.env.BSC_MAINNET_RPC_URL||"https://bsc-dataseed.binance.org",chainId:56,accounts}
