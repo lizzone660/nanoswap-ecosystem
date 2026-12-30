@@ -1,6 +1,6 @@
 const fs = require("node:fs");
 const path = require("node:path");
-const { ethers } = require("ethers");
+const { ethers } = require("hardhat");
 const root = path.resolve(__dirname, "..");
 const websiteRoot = process.env.NANOSWAP_WEBSITE_DIR;
 const adminRoot = process.env.NANOSWAP_ADMIN_DASHBOARD_DIR;
