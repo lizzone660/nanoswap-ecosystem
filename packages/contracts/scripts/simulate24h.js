@@ -505,8 +505,6 @@ async function main() {
     await (await defi.connect(waveUser).submitMevBid(await users[0].getAddress(), usd(10))).wait(); v2WaveTx++;
     await (await usdt.connect(waveUser).approve(await social.getAddress(), usd(20))).wait();
     await (await social.connect(waveUser).createSocialLaunch(ethers.id("regional-social-" + wave))).wait(); v2WaveTx++;
-    await (await usdt.connect(waveUser).approve(await commerce.getAddress(), usd(10))).wait();
-    await (await commerce.connect(waveUser).mintReputationSbt()).wait(); v2WaveTx++;
     const waveV3User = users[8];
     await (await wbnb.connect(waveV3User).approve(await v3Pool.getAddress(), E("0.002"))).wait();
     await (await v3Pool.connect(waveV3User).swapExactInput(v3PoolId, true, E("0.001"), 1, await waveV3User.getAddress())).wait(); v3WaveTx++;
