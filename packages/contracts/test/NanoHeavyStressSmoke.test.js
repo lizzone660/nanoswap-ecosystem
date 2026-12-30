@@ -46,7 +46,7 @@ describe("NanoHeavyStressSmoke — balanced 100B supply and tri-DEX economics", 
     [owner, treasury, alice, bob] = await ethers.getSigners();
   });
 
-  it("launches 50 promo tokens through 30 distinct wallets with the $25 promotional deposit minimum and two-free limit", async function () {
+  it("launches 50 promo tokens through 30 distinct wallets with the $10 promotional deposit minimum and two-free limit", async function () {
     this.timeout(180000);
     const feed = await deploy("MockPriceFeed", 8, 200_000_000_000n); // $2,000 / BNB
     const sink = await deploy("MockFeeSink");
@@ -55,7 +55,7 @@ describe("NanoHeavyStressSmoke — balanced 100B supply and tri-DEX economics", 
   await launchpad.setTokenDeployer(await curveTokenDeployer0.getAddress());
     const wallets = await freshWallets(30, "0.04");
     const minBuy = await launchpad.minimumPromoDevBuyWei();
-    expect(minBuy).eq(E("0.0125"));
+    expect(minBuy).eq(E("0.005"));
     let launches = 0;
     for (let i = 0; i < wallets.length; i++) {
       const count = i < 20 ? 2 : 1;
@@ -219,7 +219,7 @@ describe("NanoHeavyStressSmoke — balanced 100B supply and tri-DEX economics", 
       const launchpad = await deploy("NanoLaunchpad", await sink.getAddress(), await feed.getAddress(), await Promise.all(tokenAdapters.map(a => a.getAddress())));
   const curveTokenDeployer1 = await deploy("NanoCurveTokenDeployer");
   await launchpad.setTokenDeployer(await curveTokenDeployer1.getAddress());
-      const tx = await launchpad.connect(alice).createTokenWithDexSelection("Selectable", "SEL", E("1000000000"), 0, 0, 0, mask, { value: E("0.0125") });
+      const tx = await launchpad.connect(alice).createTokenWithDexSelection("Selectable", "SEL", E("1000000000"), 0, 0, 0, mask, { value: E("0.005") });
       const receipt = await tx.wait();
       const created = receipt.logs.map(log => { try { return launchpad.interface.parseLog(log); } catch { return null; } }).find(x => x && x.name === "CurveCreated");
       const tokenAddress = created.args.token, curveAddress = created.args.curve;
