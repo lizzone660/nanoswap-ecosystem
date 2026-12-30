@@ -8,6 +8,7 @@ import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 
 interface INanoV3FeeSink { function notifyFee(address asset,uint256 amount) external; }
+interface INanoV3OracleFeed { function latestRoundData() external view returns(uint80,int256,uint256,uint256,uint80); }
 
 /// @notice Signed RFQ intents, isolated cross-margin subaccounts and scheduled whale execution.
 contract NanoV3DerivativesAndIntents is Ownable,ReentrancyGuard {
@@ -33,6 +34,8 @@ contract NanoV3DerivativesAndIntents is Ownable,ReentrancyGuard {
  mapping(bytes32=>Position) public positions;
  mapping(address=>bool) public authorizedHedgeAdapters;
  uint256 public oraclePriceWbnb;
+ address public oracleFeed;
+ uint256 public constant MAX_ORACLE_AGE=3600;
  uint256 public nextHedgeNonce=1;
  mapping(bytes32=>uint256) public subAccountMargin;
  mapping(uint256=>WhaleOrder) public whaleOrders;
@@ -88,6 +91,13 @@ contract NanoV3DerivativesAndIntents is Ownable,ReentrancyGuard {
  }
  function setAuthorizedHedgeAdapter(address adapter,bool allowed) external onlyOwner { require(adapter!=address(0),"ADAPTER"); authorizedHedgeAdapters[adapter]=allowed; }
  function setOraclePriceWbnb(uint256 priceWbnb) external { require(msg.sender==oracleSigner&&priceWbnb>0,"ORACLE_ONLY"); oraclePriceWbnb=priceWbnb; }
+ function setOracleFeed(address feed) external onlyOwner { require(feed.code.length>0,"ORACLE_FEED"); oracleFeed=feed; }
+ function refreshOraclePriceWbnb() public returns(uint256 price) {
+  require(oracleFeed!=address(0),"NO_ORACLE_FEED");
+  (uint80 roundId,int256 answer,,uint256 updatedAt,uint80 answeredInRound)=INanoV3OracleFeed(oracleFeed).latestRoundData();
+  require(answer>0&&updatedAt>0&&updatedAt<=block.timestamp&&block.timestamp-updatedAt<=MAX_ORACLE_AGE&&answeredInRound>=roundId,"STALE_ORACLE");
+  price=uint256(answer); require(price<=type(uint128).max,"ORACLE_RANGE"); oraclePriceWbnb=price;
+ }
  function openPerp(uint32 subId,uint128 notional,uint8 leverage,bool isLong) external nonReentrant returns(bytes32 key){
   require(leverage>0&&leverage<=MAX_LEVERAGE&&notional>0,"RISK");key=accountKey(msg.sender,subId);
   uint256 required=(uint256(notional)+leverage-1)/leverage;require(subAccountMargin[key]>=required,"MARGIN");

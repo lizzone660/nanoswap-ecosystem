@@ -26,6 +26,8 @@ interface INanoV3DerivativesAdapter {
  function openHedge(address account,uint32 subId,uint128 notional,uint8 leverage,bool isLong) external returns(bytes32);
  function adjustHedge(bytes32 key,uint128 notional,uint8 leverage,bool isLong) external returns(bytes32);
  function closeHedge(bytes32 key) external returns(int128);
+ function oracleFeed() external view returns(address);
+ function refreshOraclePriceWbnb() external returns(uint256);
 }
 interface INanoV3ReceiptMinter {
  function mint(address to,uint256 amount) external;
@@ -143,6 +145,7 @@ contract NanoV3YieldAdapter is Ownable,ReentrancyGuard,INanoV3FlashCallback {
  }
  function rebalanceDeltaNeutral(uint256 vaultId,address account,uint32 subId,uint256 margin,uint128 notional,uint8 leverage,bool spotIsLong) external nonReentrant returns(bytes32 key) {
   require(account!=address(0)&&margin>0&&notional>0,"HEDGE");
+  if(INanoV3DerivativesAdapter(derivatives).oracleFeed()!=address(0)) INanoV3DerivativesAdapter(derivatives).refreshOraclePriceWbnb();
   IERC20(wbnb).safeTransferFrom(msg.sender,address(this),margin);IERC20(wbnb).forceApprove(derivatives,margin);
   INanoV3DerivativesAdapter(derivatives).depositMarginFor(account,subId,margin);
   bool hedgeLong=!spotIsLong;bytes32 old=hedgePosition[vaultId];
@@ -152,6 +155,7 @@ contract NanoV3YieldAdapter is Ownable,ReentrancyGuard,INanoV3FlashCallback {
  }
  function closeDeltaNeutralHedge(uint256 vaultId) external nonReentrant {
   bytes32 key=hedgePosition[vaultId];require(key!=bytes32(0),"HEDGE");
+  if(INanoV3DerivativesAdapter(derivatives).oracleFeed()!=address(0)) INanoV3DerivativesAdapter(derivatives).refreshOraclePriceWbnb();
   INanoV3DerivativesAdapter(derivatives).closeHedge(key);delete hedgePosition[vaultId];
  }
 }

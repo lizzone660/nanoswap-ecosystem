@@ -70,8 +70,8 @@ async function main(){
  const commerceB2BV2=await deploy("NanoCommerceB2BV2",treasury.target,usdt,stableDecimals);
  const v3Pool=await deploy("NanoV3SingletonPool",wbnb,treasury.target);
  const v3Derivatives=await deploy("NanoV3DerivativesAndIntents",wbnb,treasury.target,deployer.address);
- const oracleFeed=await ethers.getContractAt(["function latestRoundData() view returns(uint80,int256,uint256,uint256,uint80)"],feed);
- const oracleRound=await oracleFeed.latestRoundData();if(oracleRound[1]>0)await (await v3Derivatives.setOraclePriceWbnb(oracleRound[1])).wait();
+ await (await v3Derivatives.setOracleFeed(feed)).wait();
+ await (await v3Derivatives.refreshOraclePriceWbnb()).wait();
  const v3Yield=await deploy("NanoV3YieldAndSocialEngine",wbnb,usdt,treasury.target,"0x000000000000000000000000000000000000dEaD");
  const v3Pools={};
  for(const [key,token,fee] of [["nanoWbnb",await nano.getAddress(),250],["usdtWbnb",usdt,50],...(usdc?[["usdcWbnb",usdc,50]]:[])]){
