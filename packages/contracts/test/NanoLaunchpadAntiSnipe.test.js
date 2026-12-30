@@ -25,8 +25,10 @@ describe("NanoLaunchpad promotional anti-snipe protections", function () {
     curve = await ethers.getContractAt("NanoBondingCurve", event.args.curve);
   });
 
-  it("keeps the 50 promotional-launch cutoff and enforces the configured oracle-priced initial deposit", async function () {
-    expect(await launch.PROMO_COUNT()).eq(50n);
+  it("keeps the 5,999 promotional-launch cutoff and enforces the configured oracle-priced initial deposit", async function () {
+    expect(await launch.PROMO_COUNT()).eq(5999n);
+    expect(await launch.curveFeeBpsForIndex(5999)).eq(0n);
+    expect(await launch.curveFeeBpsForIndex(6000)).eq(25n);
     expect(await launch.minimumDevBuyWei()).eq(E("0.005"));
     expect(promoMin).eq(E("0.005"));
     const nextLaunch = await deploy("NanoLaunchpad", await launch.treasury(), await launch.priceFeed(), [owner.address, buyer.address, treasury.address]);

@@ -61,4 +61,26 @@ describe("NanoSwap adversarial security regressions", function () {
     expect(await attacker.reentryAttempted()).eq(true);
     expect(await attacker.reentryBlocked()).eq(true);
   });
+  it("uses the configured WBNB/USDT DEX quote as a fallback when Chainlink is zero or stale", async function () {
+    const [owner] = await ethers.getSigners();
+    const nano = await deploy("MockERC20", "Nano", "NANO", 18);
+    const usdt = await deploy("MockERC20", "Tether", "USDT", 18);
+    const wbnb = await deploy("MockWBNB");
+    const router = await deploy("MockV2Router");
+    const feed = await deploy("AdversarialChainlinkFeed", 8, 200000000000n);
+    const treasury = await deploy("NanoTreasurySplitter", owner.address, await nano.getAddress(), await usdt.getAddress());
+    await treasury.configureSettlement(await wbnb.getAddress(), await router.getAddress(), await feed.getAddress(), 100, 86400);
+    const now = (await ethers.provider.getBlock("latest")).timestamp;
+    await feed.setRound(2, 0, now, 2);
+    await owner.sendTransaction({ to: await treasury.getAddress(), value: E("1") });
+    expect(await treasury.devAccruedWbnb()).eq(E("0.5"));
+    expect(await treasury.ecosystemAccruedWbnb()).eq(E("0.5"));
+    await feed.setRound(3, 200000000000n, now - 86401, 3);
+    await owner.sendTransaction({ to: await treasury.getAddress(), value: E("1") });
+    expect(await treasury.devAccruedWbnb()).eq(E("1"));
+    expect(await treasury.ecosystemAccruedWbnb()).eq(E("1"));
+    expect(await treasury.devAccruedUsdE8()).eq(100000000n);
+    expect(await treasury.ecosystemAccruedUsdE8()).eq(100000000n);
+  });
+
 });
