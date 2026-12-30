@@ -7,6 +7,7 @@ async function deploy(name,...args){const F=await ethers.getContractFactory(name
 async function main(){
  const [deployer]=await ethers.getSigners(),env=process.env;
  const currentChainId=(await ethers.provider.getNetwork()).chainId;
+ const deploymentBalanceBefore=await ethers.provider.getBalance(deployer.address);
  const local=["hardhat","localhost"].includes(hre.network.name)&&currentChainId!==56n;
  let wbnb,usdt,usdc,pancake,biswap,feed;
  const admin=env.NANO_ADMIN_PROFIT_WALLET?ethers.getAddress(env.NANO_ADMIN_PROFIT_WALLET):deployer.address;
@@ -117,6 +118,13 @@ async function main(){
  console.log("Verified deployed contract inventory:",deploymentInventory.length);for(const item of deploymentInventory)console.log("VERIFIED_CONTRACT",item.name,item.address);
  const target=path.resolve(__dirname,"../../frontend/src/config/deployedAddresses.json");fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,JSON.stringify(out,null,2)+"\n");const manifestPath=path.resolve(__dirname,"../deployments/unified-deployment-manifest.json");fs.mkdirSync(path.dirname(manifestPath),{recursive:true});fs.writeFileSync(manifestPath,JSON.stringify(out,null,2)+"\n");console.log("Deployed addresses written to",target);console.log("Unified deployment manifest written to",manifestPath);
  if(env.BSCSCAN_API_KEY){const verify=[[treasury.target,[admin,nanoPred,usdt]],[nano.target,[treasuryPred,ethers.parseEther(env.NANO_TOTAL_SUPPLY||"100000000000")]],[factory.target,[treasury.target]],[nanoRouter.target,[factory.target,wbnb]],[launchpad.target,[treasury.target,feed,[nanoAdapter.target,pancakeAdapter.target,biswapAdapter.target]]],[migration.target,[nano.target,admin,nanoRouter.target,wbnb,feed,[nanoAdapter.target,pancakeAdapter.target,biswapAdapter.target]]],[defiV2.target,[treasury.target,usdt,stableDecimals]],[socialFiV2.target,[treasury.target,usdt,stableDecimals]],[commerceB2BV2.target,[treasury.target,usdt,stableDecimals]]];for(const [address,args] of verify){try{await hre.run("verify:verify",{address,constructorArguments:args});}catch(e){console.warn("Verification pending/failed",address,e.message);}}}
+ const deploymentBalanceAfter=await ethers.provider.getBalance(deployer.address);
+ const gasCostWei=deploymentBalanceBefore-deploymentBalanceAfter;
+ if(currentChainId===56n){
+  const gasReport={status:"BSC_FORK_DEPLOYMENT_MEASURED",chainId:"56",runtimeContractCount:deploymentInventory.length,runtimeInventory:deploymentInventory,gasCostWei:gasCostWei.toString(),gasCostBnb:ethers.formatEther(gasCostWei),scope:"deployAll contract creation and wiring transactions; deployer balance delta"};
+  const gasPath=path.resolve(__dirname,"../deployments/bsc-mainnet-fork-gas-report.json");fs.mkdirSync(path.dirname(gasPath),{recursive:true});fs.writeFileSync(gasPath,JSON.stringify(gasReport,null,2)+"\n");
+  console.log("BSC_FORK_GAS_REPORT",JSON.stringify({runtimeContractCount:gasReport.runtimeContractCount,gasCostWei:gasReport.gasCostWei,gasCostBnb:gasReport.gasCostBnb}));
+ }
  return out;
 }
 if(require.main===module)main().catch(e=>{console.error(e);process.exitCode=1;});

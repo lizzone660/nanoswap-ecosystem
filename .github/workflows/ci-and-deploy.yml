@@ -66,6 +66,24 @@ jobs:
             echo "::warning::BSC_FORK_STATUS=BLOCKED missing BSC_MAINNET_RPC_URL secret; fork and live ABI/address verification were not run."
             exit 0
           fi
+          set +e
+          pnpm exec hardhat test test/BSCMainnetFork.test.js 2>&1 | tee /tmp/nanoswap-bsc-fork.log
+          fork_status=${PIPESTATUS[0]}
+          set -e
+          if grep -q "BSC_FORK_STATUS=BLOCKED" /tmp/nanoswap-bsc-fork.log; then
+            echo "::warning::BSC_FORK_STATUS=BLOCKED upstream RPC unavailable/rate-limited; no mock substitution was used."
+            exit 0
+          fi
+          if [ "$fork_status" -ne 0 ]; then exit "$fork_status"; fi
+          # The manifest's newly deployed addresses exist on the fork, not on live BSC.
+          # Keep a local fork node alive while deployAll and the exporter inspect those addresses.
+          export PRIVATE_KEY=0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80
+          export NANO_WBNB_ADDRESS=0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c
+          export NANO_USDT_ADDRESS=0x55d398326f99059fF775485246999027B3197955
+          export NANO_USDC_ADDRESS=0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d
+          export NANO_PANCAKE_ROUTER=0x10ED43C718714eb63d5aA57B78B54704E256024E
+          export NANO_BISWAP_ROUTER=0x3a6d8cA21D1CF76F653A67577FA0D27453350dD8
+          export NANO_BNB_USD_FEED=0x0567F2323251f0Aab15c8dFb1967E4e8A7D42aeE
           pnpm exec hardhat node --hostname 127.0.0.1 --port 8545 --fork "$BSC_FORK_URL" > /tmp/nanoswap-bsc-fork-node.log 2>&1 &
           NODE_PID=$!
           trap 'kill "$NODE_PID" 2>/dev/null || true' EXIT
@@ -77,20 +95,12 @@ jobs:
             sleep 2
           done
           if [ "$ready" -ne 1 ]; then
-            echo "::warning::BSC_FORK_STATUS=BLOCKED fork RPC failed to initialize or was rate-limited; no local mock was substituted."
+            echo "::warning::BSC_FORK_STATUS=BLOCKED persistent fork node failed to initialize or was rate-limited; no mock substitution was used."
             tail -n 60 /tmp/nanoswap-bsc-fork-node.log || true
             exit 0
           fi
           export BSC_MAINNET_RPC_URL=http://127.0.0.1:8545
-          set +e
-          pnpm exec hardhat test --network localhost test/BSCMainnetFork.test.js 2>&1 | tee /tmp/nanoswap-bsc-fork.log
-          fork_status=${PIPESTATUS[0]}
-          set -e
-          if grep -q "BSC_FORK_STATUS=BLOCKED" /tmp/nanoswap-bsc-fork.log; then
-            echo "::warning::BSC_FORK_STATUS=BLOCKED upstream RPC unavailable/rate-limited; no mock substitution was used."
-            exit 0
-          fi
-          if [ "$fork_status" -ne 0 ]; then exit "$fork_status"; fi
+          pnpm exec hardhat run --network localhost scripts/deployAll.js
           node scripts/exportMainnetEnv.js --input=packages/contracts/deployments/unified-deployment-manifest.json
           node scripts/verifyFrontendIntegration.js
       - name: Enforce EIP-170 deployed bytecode limit and report sizes
