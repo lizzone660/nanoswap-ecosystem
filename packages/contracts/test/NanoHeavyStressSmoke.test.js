@@ -127,7 +127,8 @@ describe("NanoHeavyStressSmoke — balanced 100B supply and tri-DEX economics", 
       const lhs = venueNano * (await controller.virtualBnbReserve());
       const rhs = venueBnb * (await controller.virtualNanoReserve());
       const delta = lhs > rhs ? lhs - rhs : rhs - lhs;
-      expect(delta).lte((await controller.virtualNanoReserve()) + (await controller.virtualBnbReserve()));
+      // The third venue receives integer-division remainders; allow at most two wei per reserve side.
+      expect(delta).lte(2n * ((await controller.virtualNanoReserve()) + (await controller.virtualBnbReserve())));
       if (i === 0) await nano.setNanoSwapPair(pairAddress);
       else await nano.setExternalDexPair(pairAddress, true);
     }
