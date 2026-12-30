@@ -59,7 +59,9 @@ contract NanoCurveToken is ERC20 {
    super._update(from,treasury,treasuryPart);
    // Best-effort accounting notification: tax transfers must never fail because
    // an older or partially configured treasury does not expose the hook yet.
-   try INanoTreasuryFeeCredit(treasury).creditERC20Fee(address(this),treasuryPart) {} catch {}
+   if(treasury.code.length>0) {
+    try INanoTreasuryFeeCredit(treasury).creditERC20Fee(address(this),treasuryPart) {} catch {}
+   }
   }
   if(creatorPart>0)super._update(from,creator,creatorPart);
   emit TradingTaxCollected(pair,from==pair?to:from,protocolTax,creatorTax,treasury,creatorPart>0?creator:address(0));
