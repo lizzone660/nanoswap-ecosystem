@@ -147,8 +147,11 @@ async function main() {
   // Explicitly cross the $250 ecosystem threshold and $10k developer threshold.
   await (await users[0].sendTransaction({ to: d.treasury, value: E("0.5") })).wait();
   const accruedDev = await treasury.devAccruedWbnb();
-  if (accruedDev < E("10")) {
-    await (await users[0].sendTransaction({ to: d.treasury, value: (E("10") - accruedDev) * 2n })).wait();
+  const oracleRound = await feed.latestRoundData();
+  const oraclePriceE18 = BigInt(oracleRound[1]) * 10n ** 10n;
+  const devThresholdWbnb = E("10000") * E("1") / oraclePriceE18;
+  if (accruedDev < devThresholdWbnb) {
+    await (await users[0].sendTransaction({ to: d.treasury, value: (devThresholdWbnb - accruedDev) * 2n })).wait();
   }
   await advance(3600);
   await (await treasury.connect(users[1]).checkAndSweep()).wait();
