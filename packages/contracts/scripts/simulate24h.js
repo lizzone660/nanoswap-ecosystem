@@ -156,6 +156,8 @@ async function main() {
   }
 
   // V3 singleton pools, multi-asset swaps and flash-loan fee settlement.
+  const v3DevBefore = await treasury.devAccruedWbnb();
+  const v3EcoBefore = await treasury.ecosystemAccruedWbnb();
   const v3Pool = await at("NanoV3SingletonPool", d.v3.singletonPool);
   const v3Derivatives = await at("NanoV3DerivativesAndIntents", d.v3.derivativesAndIntents);
   const v3Yield = await at("NanoV3YieldAndSocialEngine", d.v3.yieldAndSocialEngine);
@@ -217,6 +219,7 @@ async function main() {
 
   // WBNB-denominated V3 fees are already credited by each fee-producing module.
   console.log("V3 singleton swaps:", v3SwapCount, "; flash loans: 1; perp opens: 1; TWAP slices: 3; ALM deposits: 1; predictions settled: 1; Dutch auctions filled: 1.");
+  console.log("V3 WBNB ledger credits: developer", ethers.formatEther((await treasury.devAccruedWbnb())-v3DevBefore), "WBNB; ecosystem", ethers.formatEther((await treasury.ecosystemAccruedWbnb())-v3EcoBefore), "WBNB.");
 
   // Explicitly cross the $250 ecosystem threshold and $10k developer threshold.
   await (await users[0].sendTransaction({ to: d.treasury, value: E("0.5") })).wait();
