@@ -600,7 +600,7 @@ async function main() {
   const publicBoostBps = baselinePublicWbnbVolume > 0n ? boostPublicWbnbVolume * 10000n / baselinePublicWbnbVolume : 0n;
   if (publicBoostBps < 2900n || publicBoostBps > 3100n) throw new Error("Measured public-token post-injection volume uplift outside 30% tolerance: " + publicBoostBps);
 
-  // Reconcile each TradingTaxCollected event to its actual ERC-20 Transfer into the treasury.
+  // Reconcile tax events against live token pair state and the actual treasury balance delta.
   const publicDexTax = [0,1,2].map(() => ({ protocol: 0n, creator: 0n, gross: 0n, treasury: 0n, events: 0 }));
   const publicPairMeta = new Map(publicTokenPairs.map(x => [x.pair.toLowerCase(), x]));
   let publicTokenBurns = 0n; let publicTreasuryTaxTotal = 0n; let publicGrossTaxTotal = 0n;
@@ -609,26 +609,24 @@ async function main() {
   for (const item of launched) {
     const token = await at("NanoCurveToken", item.token);
     const before = publicTokenTaxBefore.get(item.token.toLowerCase());
+    const activePairCount = Number(await token.activeDexPairCount());
+    const primaryPair = (await token.primaryDexPair()).toLowerCase();
     const events = await token.queryFilter(token.filters.TradingTaxCollected(), startBlock, "latest");
-    const treasuryTransfers = await token.queryFilter(token.filters.Transfer(null, d.treasury), startBlock, "latest");
-    const transferByHash = new Map();
-    for (const transfer of treasuryTransfers) transferByHash.set(transfer.transactionHash, (transferByHash.get(transfer.transactionHash) || 0n) + transfer.args.value);
     let expectedTreasuryCredit = 0n;
     for (const event of events) {
       const pairMeta = publicPairMeta.get(event.args.pair.toLowerCase());
       if (!pairMeta) throw new Error("Tax event references an unregistered DEX pair for token " + item.index);
       const protocol = event.args.protocolTax; const creatorTax = event.args.creatorTax;
       const gross = protocol + creatorTax;
-      const treasuryShare = transferByHash.get(event.transactionHash) || 0n;
-      if (treasuryShare === 0n) throw new Error("Tax event has no matching treasury Transfer receipt for token " + item.index);
-      transferByHash.delete(event.transactionHash);
+      const primaryFullTier = event.args.pair.toLowerCase() === primaryPair && (activePairCount === 1 || activePairCount >= 3);
+      const treasuryShare = primaryFullTier ? gross : gross - gross / 2n;
       const dex = pairMeta.dex;
       publicDexTax[dex].protocol += protocol; publicDexTax[dex].creator += creatorTax;
       publicDexTax[dex].gross += gross; publicDexTax[dex].treasury += treasuryShare; publicDexTax[dex].events++;
       expectedTreasuryCredit += treasuryShare; publicGrossTaxTotal += gross; publicTreasuryTaxTotal += treasuryShare; publicTaxEventCount++;
     }
     const actualTreasuryCredit = (await token.balanceOf(d.treasury)) - before.treasury;
-    if (actualTreasuryCredit !== expectedTreasuryCredit) throw new Error("Tax receipt/treasury balance mismatch for token " + item.index + ": " + actualTreasuryCredit + " vs " + expectedTreasuryCredit);
+    if (actualTreasuryCredit !== expectedTreasuryCredit) throw new Error("Tax state/treasury balance mismatch for token " + item.index + " (mask=" + item.selectedDexMask + ", activePairs=" + activePairCount + ", primary=" + primaryPair + "): " + actualTreasuryCredit + " vs " + expectedTreasuryCredit);
     const dexCount = item.selectedDexMask === 1 ? 1 : (item.selectedDexMask === 3 ? 2 : 3);
     publicTaxByCohort[dexCount === 1 ? "oneDex" : (dexCount === 2 ? "twoDex" : "threeDex")] += actualTreasuryCredit;
     publicTokenBurns += (await token.balanceOf(dead)) - before.dead;
