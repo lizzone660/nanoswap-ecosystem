@@ -29,7 +29,7 @@ contract NanoV3YieldAndSocialEngine is Ownable,ReentrancyGuard {
  mapping(uint256=>Escrow) public escrows; mapping(uint256=>Auction) public auctions;
  mapping(uint256=>CopyVault) public copyVaults; mapping(uint256=>BridgeEscrow) public bridgeEscrows;
  mapping(address=>Twap) public twaps; mapping(uint256=>ServiceListing) public services;
- mapping(address=>uint256) public userNonces; mapping(address=>bool) public authorizedRelayers;
+ mapping(address=>uint256) public userNonces; mapping(address=>bool) public authorizedRelayers; mapping(address=>bool) public twapPublishers;
  event VaultCreated(uint256 indexed id,address asset,address manager);
  event VaultDeposit(uint256 indexed id,address indexed user,uint256 assets,uint256 shares);
  event VaultWithdraw(uint256 indexed id,address indexed user,uint256 assets,uint256 shares);
@@ -46,7 +46,7 @@ contract NanoV3YieldAndSocialEngine is Ownable,ReentrancyGuard {
 
  constructor(address wrapped,address stable,address feeTreasury,address burnAddress) Ownable(msg.sender) {
   require(wrapped.code.length>0&&stable.code.length>0&&feeTreasury.code.length>0&&burnAddress!=address(0),"CONFIG");
-  wbnb=wrapped;usdt=stable;treasury=feeTreasury;dead=burnAddress;
+  wbnb=wrapped;usdt=stable;treasury=feeTreasury;dead=burnAddress;twapPublishers[msg.sender]=true;
  }
  function _fee(uint256 amount) internal returns(uint256 fee){fee=amount*SERVICE_FEE_BPS/BPS;if(fee>0){IERC20(wbnb).safeTransfer(treasury,fee);INanoV3YieldFeeSink(treasury).notifyFee(wbnb,fee);emit FeePaid(address(this),fee);}}
  // 1. ALM vault deposits and withdrawals; strategy rebalancing is manager-operated off-chain.
@@ -83,7 +83,8 @@ contract NanoV3YieldAndSocialEngine is Ownable,ReentrancyGuard {
  function setRelayer(address relayer,bool allowed) external onlyOwner {authorizedRelayers[relayer]=allowed;}
  function gaslessUSDT(address user,address target,bytes calldata callData,uint256 feeWbnb,uint256 nonce,uint256 deadline,bytes calldata signature) external nonReentrant returns(bytes memory result){require(authorizedRelayers[msg.sender]&&nonce==userNonces[user]&&block.timestamp<=deadline&&target.code.length>0,"RELAYER");bytes32 digest=keccak256(abi.encode(address(this),block.chainid,user,msg.sender,target,keccak256(callData),nonce,deadline)).toEthSignedMessageHash();require(digest.recover(signature)==user,"SIGNATURE");userNonces[user]++;if(feeWbnb>0){IERC20(wbnb).safeTransferFrom(user,treasury,feeWbnb);INanoV3YieldFeeSink(treasury).notifyFee(wbnb,feeWbnb);}(bool ok,bytes memory out)=target.call(callData);require(ok,"EXECUTE");emit GaslessExecuted(user,msg.sender,target,nonce);return out;}
  // 12. TWAP oracle-as-a-service; publisher updates are permissionless and consumers validate age.
- function updateTwap(address asset,uint192 price) external {require(asset!=address(0)&&price>0,"PRICE");Twap storage t=twaps[asset];if(t.lastAt>0)t.cumulative+=uint192(uint256(t.lastPrice)*(block.timestamp-t.lastAt));t.lastPrice=price;t.lastAt=uint64(block.timestamp);emit TwapUpdated(asset,price,t.cumulative);}
+ function setTwapPublisher(address publisher,bool allowed) external onlyOwner {require(publisher!=address(0),"PUBLISHER");twapPublishers[publisher]=allowed;}
+ function updateTwap(address asset,uint192 price) external {require(twapPublishers[msg.sender]&&asset!=address(0)&&price>0,"PRICE");Twap storage t=twaps[asset];if(t.lastAt>0)t.cumulative+=uint192(uint256(t.lastPrice)*(block.timestamp-t.lastAt));t.lastPrice=price;t.lastAt=uint64(block.timestamp);emit TwapUpdated(asset,price,t.cumulative);}
  function consultTwap(address asset) external view returns(uint256 price,uint256 age,uint256 cumulative){Twap memory t=twaps[asset];require(t.lastAt>0,"NO_DATA");return(t.lastPrice,block.timestamp-t.lastAt,t.cumulative);}
  // 13. B2B white-label liquidity service registry.
  function registerService(bytes32 metadataHash,uint128 fee) external returns(uint256 id){require(metadataHash!=bytes32(0)&&fee>0,"SERVICE");id=nextId++;services[id]=ServiceListing(msg.sender,metadataHash,fee,true);emit ServiceRegistered(id,msg.sender,metadataHash);}
