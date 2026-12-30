@@ -71,6 +71,42 @@ describe("NanoSwap V3 bot-magnet engine", function () {
     expect(await wbnb.balanceOf(trader.address)).to.be.gt(before);
   });
 
+  it("exercises ALM shares, vesting, prediction settlement, Dutch auction and authorized TWAP publishing",async function(){
+    const {owner,trader,mm,wbnb,usdt,treasury,deploy}=await fixture();
+    const engine=await deploy("NanoV3YieldAndSocialEngine",wbnb.target,usdt.target,treasury.target,ethers.ZeroAddress.replace("0x0000000000000000000000000000000000000000","0x000000000000000000000000000000000000dEaD"));
+    await usdt.mint(trader.address,ethers.parseEther("100"));
+    const vaultId=await engine.createAlmVault.staticCall(usdt.target);
+    await engine.createAlmVault(usdt.target);
+    await usdt.connect(trader).approve(engine.target,ethers.parseEther("50"));
+    await engine.connect(trader).depositAlm(vaultId,ethers.parseEther("50"));
+    expect(await engine.shares(vaultId,trader.address)).to.equal(ethers.parseEther("50"));
+    const unlock=BigInt((await ethers.provider.getBlock("latest")).timestamp+60);
+    const escrowId=await engine.connect(trader).createVestingEscrow.staticCall(mm.address,usdt.target,ethers.parseEther("5"),unlock,unlock+3600n);
+    await engine.connect(trader).createVestingEscrow(mm.address,usdt.target,ethers.parseEther("5"),unlock,unlock+3600n);
+    const predictionClose=BigInt((await ethers.provider.getBlock("latest")).timestamp+300);
+    const predictionId=await engine.createPrediction.staticCall(predictionClose);
+    await engine.createPrediction(predictionClose);
+    await usdt.connect(trader).approve(engine.target,ethers.parseEther("20"));
+    await engine.connect(trader).stakePrediction(predictionId,true,ethers.parseEther("10"));
+    await engine.connect(mm).stakePrediction(predictionId,false,ethers.parseEther("10"));
+    await ethers.provider.send("evm_increaseTime",[300]);await ethers.provider.send("evm_mine",[]);
+    await engine.settlePrediction(predictionId,1);
+    expect(await engine.connect(trader).claimPrediction.staticCall(predictionId)).to.equal(ethers.parseEther("20"));
+    await engine.connect(trader).claimPrediction(predictionId);
+    await engine.setTwapPublisher(trader.address,true);
+    await engine.connect(trader).updateTwap(usdt.target,2000);
+    expect((await engine.consultTwap(usdt.target))[0]).to.equal(2000);
+    await expect(engine.connect(mm).updateTwap(usdt.target,2100)).to.be.revertedWith("PRICE");
+    const auctionId=await engine.connect(trader).createLiquidationAuction.staticCall(usdt.target,ethers.parseEther("5"),ethers.parseEther("0.01"),ethers.parseEther("0.005"),600);
+    await engine.connect(trader).createLiquidationAuction(usdt.target,ethers.parseEther("5"),ethers.parseEther("0.01"),ethers.parseEther("0.005"),600);
+    await wbnb.deposit({value:ethers.parseEther("0.02")});
+    await wbnb.approve(engine.target,ethers.parseEther("0.02"));
+    await engine.takeAuction(auctionId);
+    await ethers.provider.send("evm_increaseTime",[60]);await ethers.provider.send("evm_mine",[]);
+    await engine.connect(mm).releaseVesting(escrowId);
+    expect(await usdt.balanceOf(mm.address)).to.be.gt(0);
+  });
+
   it("supports batched calls atomically and rejects unauthorized dynamic-fee hooks",async function(){
     const {owner,pool,id}=await fixture();
     await expect(pool.setDynamicFee(id,100)).to.be.revertedWith("HOOK_ONLY");
