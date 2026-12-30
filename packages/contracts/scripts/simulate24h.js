@@ -130,7 +130,8 @@ async function main() {
       throw new Error("Unexpected paid launch fee configuration at index " + item.index + ": curveFeeBps=" + bps + ", migrationFeeWei=" + migrationFee);
     }
     const requiredNet = E("24") - await curve.reserveWei();
-    const gross = ceilDiv(requiredNet * 10000n, 10000n - bps);
+    const feeBps = BigInt(bps);
+    const gross = requiredNet + (requiredNet * feeBps) / (10000n - feeBps);
     paidCurveFees += gross * bps / 10000n;
     paidMigrationFees += migrationFee;
     await (await curve.connect(users[(item.index - 1) % users.length]).buy(0, { value: gross })).wait();
