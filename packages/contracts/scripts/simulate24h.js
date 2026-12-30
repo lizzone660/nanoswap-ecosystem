@@ -63,7 +63,7 @@ async function main() {
 
   // Canonical $NANO: $136k reserve, $35k developer allocation, $101k price-neutral tri-DEX LP.
   const target = await migration.targetBnbWei();
-  const canonicalInput = ceilDiv(target * 10000n, 9900n);
+  const canonicalInput = target + target / 99n; // exact inverse of fee=floor(gross*1%)
   await (await migration.connect(users[1]).buy(0, { value: canonicalInput })).wait();
   if (!(await migration.graduated())) throw new Error("Canonical NanoToken did not graduate.");
   console.log("Canonical NanoToken graduated at", ethers.formatEther(target), "BNB net reserve.");
