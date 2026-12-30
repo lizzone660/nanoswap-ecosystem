@@ -95,4 +95,35 @@ it("rejects manual dev claims from callers other than NANO_ADMIN_PROFIT_WALLET",
   await expect(tr.connect(alice).claimDevRevenue()).revertedWith("ADMIN_ONLY");
 });
 
+ it("automatically pays the $10,000 dev bucket and sweeps the $250 ecosystem bucket four ways",async()=>{
+  const w=await deployMock("MockWBNB"),u=await deployMock("MockERC20","USDT","USDT",18),n=await deployMock("MockERC20","NANO","NANO",18);
+  const feed=await deployMock("MockPriceFeed",8,200000000000n),sink=await deployMock("MockFeeSink"),factory=await deployMock("NanoDexFactory",await sink.getAddress());
+  const router=await deployMock("NanoDexRouter",await factory.getAddress(),await w.getAddress());
+  const tr=await deployMock("NanoTreasurySplitter",admin.address,await n.getAddress(),await u.getAddress());
+  await tr.configureSettlement(await w.getAddress(),await router.getAddress(),await feed.getAddress(),100,86400);
+  await tr.configureBuckets(alice.address,bob.address,treasurySigner.address,owner.address);
+  await owner.sendTransaction({to:await tr.getAddress(),value:E("0.25")});
+  expect(await w.balanceOf(alice.address)).eq(E("0.03125"));
+  expect(await w.balanceOf(bob.address)).eq(E("0.03125"));
+  expect(await w.balanceOf(treasurySigner.address)).eq(E("0.03125"));
+  expect(await w.balanceOf(owner.address)).eq(E("0.03125"));
+  expect(await tr.ecosystemAccruedWbnb()).eq(0n);
+  await owner.sendTransaction({to:await tr.getAddress(),value:E("9.75")});
+  expect(await w.balanceOf(admin.address)).eq(E("5"));
+  expect(await tr.devAccruedWbnb()).eq(0n);
+ });
+ it("allows only the configured admin wallet to manually claim accrued WBNB",async()=>{
+  const w=await deployMock("MockWBNB"),u=await deployMock("MockERC20","USDT","USDT",18),n=await deployMock("MockERC20","NANO","NANO",18);
+  const feed=await deployMock("MockPriceFeed",8,200000000000n),sink=await deployMock("MockFeeSink"),factory=await deployMock("NanoDexFactory",await sink.getAddress());
+  const router=await deployMock("NanoDexRouter",await factory.getAddress(),await w.getAddress());
+  const tr=await deployMock("NanoTreasurySplitter",admin.address,await n.getAddress(),await u.getAddress());
+  await tr.configureSettlement(await w.getAddress(),await router.getAddress(),await feed.getAddress(),100,86400);
+  await tr.configureBuckets(alice.address,bob.address,treasurySigner.address,owner.address);
+  await owner.sendTransaction({to:await tr.getAddress(),value:E("0.1")});
+  await expect(tr.connect(alice).claimDevRevenue()).revertedWith("ADMIN_ONLY");
+  await tr.connect(admin).claimDevRevenue();
+  expect(await w.balanceOf(admin.address)).eq(E("0.05"));
+  expect(await tr.devAccruedWbnb()).eq(0n);
+ });
+
 });
