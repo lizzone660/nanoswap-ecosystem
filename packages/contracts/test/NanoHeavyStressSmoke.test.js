@@ -74,7 +74,7 @@ describe("NanoHeavyStressSmoke — balanced 100B supply and tri-DEX economics", 
     expect(await launchpad.freeCreated(wallets[29].address)).eq(1n);
   });
 
-  it("isolates 92B burns from the 3B market buckets, graduates $66K with $51K into three $17K pools plus $15K project fund, stabilizes at +15% TWAP, then executes 450 buys and exactly three 500k burns", async function () {
+  it("isolates 92B burns from the 3B market buckets, graduates canonical NANO at $136K with $35K dev allocation and $101K price-neutral tri-DEX LP, stabilizes at +15% TWAP, then executes 450 buys and exactly three 500k burns", async function () {
     this.timeout(240000);
     const { nano, wbnb, venues, controller } = await migrationFixture();
     const vaultAddress = await controller.marketReserveVault();
@@ -95,17 +95,22 @@ describe("NanoHeavyStressSmoke — balanced 100B supply and tri-DEX economics", 
     expect(await vault.rewardsRemaining()).eq(E("500000000"));
 
     const target = await controller.targetBnbWei();
-    expect(target).eq(E("0.66"));
-    await controller.setProjectManagementWallet(bob.address);
-    const projectBefore = await ethers.provider.getBalance(bob.address);
-    await controller.connect(alice).buy(0, { value: target * 10000n / 9900n });
-    expect(await ethers.provider.getBalance(bob.address) - projectBefore).eq(E("0.15"));
+    expect(target).eq(E("1.36"));
+    const devBefore = await ethers.provider.getBalance(owner.address);
+    const tx = await controller.connect(alice).buy(0, { value: target * 10000n / 9900n });
+    const receipt = await tx.wait();
+    const gasCost = receipt.gasUsed * receipt.gasPrice;
+    const devAfter = await ethers.provider.getBalance(owner.address);
+    expect(devAfter + gasCost - devBefore).eq(E("0.35"));
     expect(await controller.graduated()).eq(true);
     expect(await nano.postMigrationEnabled()).eq(true);
     expect(await controller.marketReserve()).eq(E("1000000000"));
-    expect(await controller.VENUE_BNB_USD()).eq(E("17000"));
-    expect(await controller.VENUE_NANO_USD()).eq(E("17000"));
-    let commonNanoLiquidity = 0n;
+    expect(await controller.TARGET_USD()).eq(E("136000"));
+    expect(await controller.PROJECT_MANAGEMENT_USD()).eq(E("35000"));
+    expect(await controller.LIQUIDITY_GRADUATION_USD()).eq(E("101000"));
+    expect(await vault.liquidityRemaining()).eq(0n);
+    let totalVenueNano = 0n;
+    let totalVenueBnb = 0n;
     for (let i = 0; i < 3; i++) {
       const pairAddress = await venues[i].factory.getPair(await nano.getAddress(), await wbnb.getAddress());
       expect(pairAddress).not.eq(ethers.ZeroAddress);
@@ -115,12 +120,17 @@ describe("NanoHeavyStressSmoke — balanced 100B supply and tri-DEX economics", 
       const token0 = await pair.token0();
       const venueNano = token0 === await nano.getAddress() ? reserve0 : reserve1;
       const venueBnb = token0 === await wbnb.getAddress() ? reserve0 : reserve1;
-      expect(venueBnb).eq(E("0.17"));
-      if (i === 0) commonNanoLiquidity = venueNano;
-      else expect(venueNano).eq(commonNanoLiquidity);
+      totalVenueNano += venueNano;
+      totalVenueBnb += venueBnb;
+      const lhs = venueNano * (await controller.virtualBnbReserve());
+      const rhs = venueBnb * (await controller.virtualNanoReserve());
+      const delta = lhs > rhs ? lhs - rhs : rhs - lhs;
+      expect(delta).lte(await controller.virtualBnbReserve());
       if (i === 0) await nano.setNanoSwapPair(pairAddress);
       else await nano.setExternalDexPair(pairAddress, true);
     }
+    expect(totalVenueBnb).eq(E("1.01"));
+    expect(totalVenueNano).eq((E("1.01") * await controller.virtualNanoReserve()) / await controller.virtualBnbReserve());
 
     // Raise the NanoSwap spot by >15%, then build a valid one-hour TWAP with 13 bounded observations.
     const pair0Address = await venues[0].factory.getPair(await nano.getAddress(), await wbnb.getAddress());
