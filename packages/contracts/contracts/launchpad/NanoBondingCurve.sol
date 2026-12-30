@@ -16,7 +16,7 @@ contract NanoCurveToken is ERC20 {
  address public immutable creator; address public immutable curve; address public immutable treasury;
  uint16 public immutable buyTaxBps; uint16 public immutable sellTaxBps; uint16 public immutable protocolTaxBps; uint16 public immutable maxWalletBps;
  uint256 public immutable maxWallet; uint256 public immutable maxTx; bool public creatorInitialBuyComplete;
- mapping(address=>bool) public taxExempt; mapping(address=>bool) public walletExempt; mapping(address=>bool) public isDexPair;
+ mapping(address=>bool) public taxExempt; mapping(address=>bool) public walletExempt; mapping(address=>bool) public isDexPair; mapping(address=>bool) public verifiedInfrastructureExempt;
  address public primaryDexPair; address public registeredWbnb; uint8 public activeDexPairCount;
  event ExemptionSet(address indexed account,bool exempt);
  event DexPairRegistered(address indexed pair,address indexed wbnb,uint8 indexed dexIndex,bool primary);
@@ -25,8 +25,8 @@ contract NanoCurveToken is ERC20 {
   require(c!=address(0)&&curve_!=address(0)&&sink!=address(0)&&bt<=500&&st<=500&&maxBps<=10_000,"ARGS");
   creator=c;curve=curve_;treasury=sink;buyTaxBps=bt;sellTaxBps=st;protocolTaxBps=80;maxWalletBps=200;
   maxWallet=Math.mulDiv(supply,200,10_000);maxTx=Math.mulDiv(supply,200,10_000);
-  taxExempt[c]=true;taxExempt[sink]=true;walletExempt[c]=true;walletExempt[curve_]=true;walletExempt[sink]=true;
-  for(uint256 i;i<3;i++){if(venueExempt[i]!=address(0)){taxExempt[venueExempt[i]]=true;walletExempt[venueExempt[i]]=true;}}
+  taxExempt[c]=true;taxExempt[sink]=true;walletExempt[c]=true;walletExempt[curve_]=true;walletExempt[sink]=true;verifiedInfrastructureExempt[curve_]=true;verifiedInfrastructureExempt[sink]=true;
+  for(uint256 i;i<3;i++){if(venueExempt[i]!=address(0)){taxExempt[venueExempt[i]]=true;walletExempt[venueExempt[i]]=true;verifiedInfrastructureExempt[venueExempt[i]]=true;}}
   _mint(curve_,supply);
  }
  function registerDexPair(address pair,address wbnb) external {
@@ -40,11 +40,11 @@ contract NanoCurveToken is ERC20 {
   emit DexPairRegistered(pair,wbnb,activeDexPairCount,primary);
  }
  function setExempt(address account,bool yes) external {
-  require(msg.sender==creator&&account!=address(0)&&!isDexPair[account],"CREATOR_OR_PAIR");
+  require(msg.sender==creator&&account!=address(0)&&account!=creator&&account!=msg.sender&&verifiedInfrastructureExempt[account]&&!isDexPair[account],"INFRA_ONLY");
   taxExempt[account]=yes;walletExempt[account]=yes;emit ExemptionSet(account,yes);
  }
  function setTaxExempt(address account,bool yes) external {
-  require(msg.sender==creator&&account!=address(0)&&!isDexPair[account],"CREATOR_OR_PAIR");
+  require(msg.sender==creator&&account!=address(0)&&account!=creator&&account!=msg.sender&&verifiedInfrastructureExempt[account]&&!isDexPair[account],"INFRA_ONLY");
   taxExempt[account]=yes;emit ExemptionSet(account,yes);
  }
  function setWalletExempt(address account,bool yes) external {
@@ -53,8 +53,12 @@ contract NanoCurveToken is ERC20 {
  }
  function _routeTax(address from,address to,address pair,uint256 protocolTax,uint256 creatorTax) private {
   uint256 total=protocolTax+creatorTax;if(total==0)return;
-  bool protocolOnly=pair==primaryDexPair&&(activeDexPairCount==1||activeDexPairCount>=3);
-  uint256 creatorPart=protocolOnly?0:total/2;uint256 treasuryPart=total-creatorPart;
+  // Protocol tax is always 80 bps: one DEX sends all to treasury; with
+  // two or three DEXes every active pair routes 40 bps to each recipient.
+  // Any optional creator-configured tax is additional and always creator-owned.
+  uint256 protocolCreatorPart=activeDexPairCount>1?protocolTax/2:0;
+  uint256 treasuryPart=protocolTax-protocolCreatorPart;
+  uint256 creatorPart=protocolCreatorPart+creatorTax;
   if(treasuryPart>0){
    super._update(from,treasury,treasuryPart);
    // Best-effort accounting notification: tax transfers must never fail because

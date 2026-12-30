@@ -10,7 +10,7 @@ describe("NanoCurveToken immutable protocol DEX tax", function () {
     return c;
   }
 
-  async function fixture(count) {
+  async function fixture(count, creatorTaxBps = 0) {
     const [owner, creator, treasury, buyer] = await ethers.getSigners();
     const wbnb = await deploy("MockWBNB");
     const token = await deploy(
@@ -21,8 +21,8 @@ describe("NanoCurveToken immutable protocol DEX tax", function () {
       creator.address,
       owner.address,
       treasury.address,
-      0,
-      0,
+      creatorTaxBps,
+      creatorTaxBps,
       10000,
       [ethers.ZeroAddress, ethers.ZeroAddress, ethers.ZeroAddress]
     );
@@ -59,13 +59,13 @@ describe("NanoCurveToken immutable protocol DEX tax", function () {
     const beforeTreasury = await ctx.token.balanceOf(ctx.treasury.address);
     const beforeCreator = await ctx.token.balanceOf(ctx.creator.address);
     await pair.swap(wbnbAddress, amountOut, buyer.address, buyer.address);
-    const tax = amountOut * 80n / 10000n;
+    const protocolTax = amountOut * 80n / 10000n;
+    const optionalCreatorTax = amountOut * BigInt(await ctx.token.buyTaxBps()) / 10000n;
     const activeDexPairCount = await ctx.token.activeDexPairCount();
-    const primaryOnly = (activeDexPairCount === 1n || activeDexPairCount >= 3n) &&
-      (await pair.getAddress()).toLowerCase() === (await ctx.token.primaryDexPair()).toLowerCase();
-    const creatorShare = primaryOnly ? 0n : tax / 2n;
-    const treasuryShare = tax - creatorShare;
-    expect(await ctx.token.balanceOf(buyer.address) - beforeBuyer).eq(amountOut - tax);
+    const protocolCreatorShare = activeDexPairCount === 1n ? 0n : protocolTax / 2n;
+    const creatorShare = protocolCreatorShare + optionalCreatorTax;
+    const treasuryShare = protocolTax - protocolCreatorShare;
+    expect(await ctx.token.balanceOf(buyer.address) - beforeBuyer).eq(amountOut - protocolTax - optionalCreatorTax);
     expect(await ctx.token.balanceOf(ctx.treasury.address) - beforeTreasury).eq(treasuryShare);
     expect(await ctx.token.balanceOf(ctx.creator.address) - beforeCreator).eq(creatorShare);
   }
@@ -85,7 +85,7 @@ describe("NanoCurveToken immutable protocol DEX tax", function () {
     await buyFromPair(ctx, ctx.pairs[1], ctx.buyer);
   });
 
-  it("routes 100% to treasury on the primary pair and 50/50 on secondary pairs with three DEXs", async function () {
+  it("routes 40/40 bps uniformly on all three DEX pairs, including primary", async function () {
     const ctx = await fixture(3);
     expect(await ctx.token.activeDexPairCount()).eq(3n);
     expect(await ctx.token.primaryDexPair()).eq(await ctx.pairs[0].getAddress());
@@ -96,12 +96,24 @@ describe("NanoCurveToken immutable protocol DEX tax", function () {
 
   it("does not let creator or trader exemptions suppress the protocol tax or exempt a registered pair", async function () {
     const ctx = await fixture(1);
-    await ctx.token.connect(ctx.creator).setTaxExempt(ctx.buyer.address, true);
-    await ctx.token.connect(ctx.creator).setTaxExempt(ctx.creator.address, true);
+    await expect(ctx.token.connect(ctx.creator).setTaxExempt(ctx.buyer.address, true)).revertedWith("INFRA_ONLY");
+    await expect(ctx.token.connect(ctx.creator).setTaxExempt(ctx.creator.address, true)).revertedWith("INFRA_ONLY");
+    await expect(ctx.token.connect(ctx.creator).setExempt(ctx.buyer.address, true)).revertedWith("INFRA_ONLY");
+    await expect(ctx.token.connect(ctx.creator).setExempt(ctx.creator.address, true)).revertedWith("INFRA_ONLY");
     await expect(
       ctx.token.connect(ctx.creator).setTaxExempt(await ctx.pairs[0].getAddress(), true)
-    ).revertedWith("CREATOR_OR_PAIR");
+    ).revertedWith("INFRA_ONLY");
+    // The curve is a constructor-verified protocol contract and may be exempted.
+    await ctx.token.connect(ctx.creator).setTaxExempt(await ctx.token.curve(), true);
+    expect(await ctx.token.taxExempt(await ctx.token.curve())).eq(true);
     await buyFromPair(ctx, ctx.pairs[0], ctx.buyer);
+  });
+
+  it("routes optional creator-configured tax entirely to creator in every DEX configuration", async function () {
+    for (const count of [1, 2, 3]) {
+      const ctx = await fixture(count, 200);
+      for (const pair of ctx.pairs) await buyFromPair(ctx, pair, ctx.buyer);
+    }
   });
 
   it("rejects pair registration unless the pair contains this token and the registered WBNB", async function () {
