@@ -203,6 +203,7 @@ async function main() {
   await (await v3Yield.createAlmVault(d.external.usdt)).wait();
   await (await usdt.connect(trader).approve(await v3Yield.getAddress(), usd(50))).wait();
   await (await v3Yield.connect(trader).depositAlm(vaultId, usd(50))).wait();
+  await (await usdt.connect(trader).approve(await v3Yield.getAddress(), usd(5))).wait();
   const escrowUnlock = BigInt((await ethers.provider.getBlock("latest")).timestamp + 300);
   const escrowId = await v3Yield.connect(trader).createVestingEscrow.staticCall(await users[2].getAddress(), d.external.usdt, usd(5), escrowUnlock, escrowUnlock + 3600n);
   await (await v3Yield.connect(trader).createVestingEscrow(await users[2].getAddress(), d.external.usdt, usd(5), escrowUnlock, escrowUnlock + 3600n)).wait();
