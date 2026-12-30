@@ -119,13 +119,12 @@ contract NanoV3YieldAndSocialEngine is Ownable,ReentrancyGuard {
  function setLeverageAdapter(address adapter) external onlyOwner {require(adapter.code.length>0,"ADAPTER");leverageAdapter=adapter;}
  function executeFlashLeverageLoop(uint256 id,uint256 initialAmount,uint8 loops) external nonReentrant returns(uint256 collateralValue,uint256 debtValue) {
   Vault storage v=vaults[id];require(v.enabled&&v.asset==wbnb&&leverageAdapter!=address(0)&&initialAmount>0&&loops>0&&loops<=5,"LEVERAGE");
-  IERC20(wbnb).safeTransferFrom(msg.sender,leverageAdapter,initialAmount);
+  uint256 beforeBalance=IERC20(wbnb).balanceOf(address(this));IERC20(wbnb).safeTransferFrom(msg.sender,leverageAdapter,initialAmount);
   (bool ok,bytes memory out)=leverageAdapter.call(abi.encodeWithSignature("executeLoop(address,uint256,uint8)",wbnb,initialAmount,loops));
   require(ok&&out.length==64,"ADAPTER_CALL");(collateralValue,debtValue)=abi.decode(out,(uint256,uint256));
   require(debtValue>0&&collateralValue*BPS/debtValue>=12_000&&collateralValue<=initialAmount*5,"HEALTH_FACTOR");
   require(collateralValue<=type(uint128).max-uint256(v.totalAssets),"COLLATERAL_SIZE");
-  uint256 beforeBalance=IERC20(wbnb).balanceOf(address(this));
-  require(beforeBalance>=collateralValue,"COLLATERAL_NOT_RETURNED");
+  uint256 afterBalance=IERC20(wbnb).balanceOf(address(this));require(afterBalance>=beforeBalance&&afterBalance-beforeBalance>=collateralValue,"COLLATERAL_NOT_RETURNED");
   v.totalAssets+=uint128(collateralValue);
  }
  function rebalanceDeltaNeutral(uint256 id,int256 fundingDelta) external nonReentrant {
