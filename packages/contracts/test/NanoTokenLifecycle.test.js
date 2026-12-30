@@ -154,6 +154,7 @@ describe("NanoTokenLifecycle — Milestone 2.5", function () {
       venues.push({ factory, router, adapter });
     }
     const controller = await deploy("NanoMigrationController", await token.getAddress(), owner.address, await venues[0].router.getAddress(), await wbnb.getAddress(), await feed.getAddress(), adapters);
+    await controller.setMMVault(treasury.address);
     await token.setMigrationController(await controller.getAddress());
     const target = await controller.targetBnbWei();
     const gross = target * 10000n / 9900n;
