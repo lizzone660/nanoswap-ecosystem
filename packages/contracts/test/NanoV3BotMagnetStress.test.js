@@ -84,7 +84,7 @@ describe("NanoSwap V3 bot-magnet engine", function () {
     await wbnb.connect(trader).approve(derivatives.target,ethers.parseEther("1"));
     await derivatives.connect(trader).buyCoveredOption(1);
     await derivatives.setOptionSettlementPrice(usdt.target,ethers.parseEther("0.002"));
-    await ethers.provider.send("evm_increaseTime",[300]);await ethers.provider.send("evm_mine",[]);
+    await ethers.provider.send("evm_increaseTime",[601]);await ethers.provider.send("evm_mine",[]);
     await derivatives.connect(trader).exerciseCoveredOption(1);
     expect(await usdt.balanceOf(trader.address)).to.equal(ethers.parseEther("10"));
     expect(await treasury.devAccruedWbnb()).to.be.gt(0);
@@ -152,7 +152,7 @@ describe("NanoSwap V3 bot-magnet engine", function () {
   it("enforces the delta-neutral funding ledger and health-factor liquidation eligibility",async function(){
     const {owner,trader,wbnb,usdt,treasury,deploy}=await fixture();
     const engine=await deploy("NanoV3YieldAndSocialEngine",wbnb.target,usdt.target,treasury.target,"0x000000000000000000000000000000000000dEaD");
-    const id=await engine.createAlmVault.staticCall(wbnb.target);await engine.createAlmVault(wbnb.target);
+    const id=await engine.connect(trader).createAlmVault.staticCall(wbnb.target);await engine.connect(trader).createAlmVault(wbnb.target);
     await wbnb.transfer(trader.address,ethers.parseEther("1"));
     await wbnb.connect(trader).approve(engine.target,ethers.parseEther("1"));
     await engine.connect(trader).depositAlm(id,ethers.parseEther("0.1"));
