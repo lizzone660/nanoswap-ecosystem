@@ -46,7 +46,7 @@ contract NanoMMVault is Ownable,ReentrancyGuard {
   address signer=ECDSA.recover(keccak256(abi.encodePacked("\x19\x01",domainSeparator(),h)),sig);
   require(signer==keeperSigner,"BAD_SIGNATURE");
   require(tokenA!=address(0)&&tokenB!=address(0)&&tokenA!=tokenB&&amountIn>0&&deadline>=block.timestamp&&deadline<=block.timestamp+300,"ARBITRAGE_ARGS");
-  uint256 initialA=IERC20(tokenA).balanceOf(address(this));require(initialA>=amountIn,"VAULT_BALANCE");
+  uint256 initialA=IERC20(tokenA).balanceOf(address(this));uint256 reservedA=tokenA==wbnb?totalAllocatedWbnb:tokenAssetReserves[tokenA];require(initialA>=reservedA&&amountIn<=initialA-reservedA,"VAULT_BALANCE_OR_RESERVED");
   address[3] memory venues=[nanoRouter,pancakeRouter,biswapRouter];
   address buyRouter;address sellRouter;uint256 bestBuyOut;uint256 bestSellOut;
   address[] memory path=new address[](2);path[0]=tokenA;path[1]=tokenB;
@@ -113,6 +113,7 @@ contract NanoMMVault is Ownable,ReentrancyGuard {
  function _rebalance(address k,address r,address ti,address to,uint256 a,uint256 m,uint256 d) private returns(uint256 out){
   require(r==nanoRouter||r==pancakeRouter||r==biswapRouter,"ROUTER_NOT_ALLOWED");
   require(ti!=address(0)&&to!=address(0)&&ti!=to&&a>0&&d>=block.timestamp&&d<=block.timestamp+300,"TRADE_ARGS");
+  uint256 balanceIn=IERC20(ti).balanceOf(address(this));uint256 reservedIn=ti==wbnb?totalAllocatedWbnb:tokenAssetReserves[ti];require(balanceIn>=reservedIn&&a<=balanceIn-reservedIn,"RESERVED_BALANCE");
   IERC20(ti).forceApprove(r,a);out=_swapRouter(r,ti,to,a,m,d);IERC20(ti).forceApprove(r,0);
   require(out>=m,"MIN_OUT");emit Rebalanced(k,r,ti,to,a,out);
  }
