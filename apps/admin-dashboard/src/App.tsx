@@ -1,4 +1,4 @@
-import{useEffect,useMemo,useState}from"react";import{useAccount,useChainId,useConnect,useDisconnect,usePublicClient,useReadContract,useReadContracts,useWriteContract}from"wagmi";import{formatUnits,type Address}from"viem";import{Activity,ArrowUpRight,BarChart3,Blocks,CheckCircle2,CircleDollarSign,Coins,Layers3,LockKeyhole,RefreshCw,ShieldCheck,Wallet,Wifi}from"lucide-react";import{treasuryAbi,erc20Abi,priceFeedAbi,pairAbi,launchpadAbi,curveAbi}from"./abi";import{initialDeployment,loadManifest,ZERO,type Deployment}from"./config";
+import{useEffect,useMemo,useState}from"react";import{useAccount,useChainId,useConnect,useDisconnect,usePublicClient,useReadContract,useReadContracts,useWriteContract}from"wagmi";import{formatUnits,type Address}from"viem";import{Activity,ArrowUpRight,BarChart3,Blocks,CheckCircle2,CircleDollarSign,Coins,Layers3,LockKeyhole,RefreshCw,ShieldCheck,Wallet,Wifi}from"lucide-react";import{treasuryAbi,erc20Abi,priceFeedAbi,pairAbi,launchpadAbi,curveAbi,v3PoolAbi,v3DerivativesAbi,v3YieldAbi}from"./abi";import{initialDeployment,loadManifest,ZERO,type Deployment}from"./config";
 type Tab="overview"|"dev"|"ecosystem"|"activity";
 const usd=(n:bigint|undefined)=>n===undefined?"—":new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",maximumFractionDigits:2}).format(Number(formatUnits(n,8)));
 const bnb=(n:bigint|undefined)=>n===undefined?"—":Number(formatUnits(n,18)).toLocaleString("en-US",{maximumFractionDigits:5});
@@ -14,7 +14,7 @@ const devProgress=Math.min(100,Number(devUsd.data||0n)/1e12*100),ecoProgress=Mat
 
 const configured=!!deployment.treasury&&!!deployment.external?.wbnb;
 const wbnbAddress=deployment.external?.wbnb||ZERO;
-const tvlHolders=useMemo(()=>Array.from(new Set([deployment.treasury,deployment.marketReserveVault,deployment.ecosystem?.mmVault,deployment.ecosystem?.rebateAndAsiaHub,deployment.v2?.defiVaults,deployment.v2?.socialFi,deployment.v2?.commerceB2B,...Object.values(deployment.pairs||{}),...curves].filter((x):x is Address=>!!x&&x!==ZERO))),[deployment,curves]);
+const tvlHolders=useMemo(()=>Array.from(new Set([deployment.treasury,deployment.marketReserveVault,deployment.ecosystem?.mmVault,deployment.ecosystem?.rebateAndAsiaHub,deployment.v2?.defiVaults,deployment.v2?.socialFi,deployment.v2?.commerceB2B,deployment.v3?.singletonPool,deployment.v3?.derivativesAndIntents,deployment.v3?.yieldAndSocialEngine,...Object.values(deployment.pairs||{}),...curves].filter((x):x is Address=>!!x&&x!==ZERO))),[deployment,curves]);
 const tvlBalances=useReadContracts({contracts:tvlHolders.map(holder=>({address:wbnbAddress,abi:erc20Abi,functionName:"balanceOf" as const,args:[holder]})),query:{enabled:!!deployment.external?.wbnb&&tvlHolders.length>0,refetchInterval:15000}});
 const usdtAddress=deployment.external?.usdt||ZERO;
 const usdtDecimals=useReadContract({address:usdtAddress,abi:erc20Abi,functionName:"decimals",query:{enabled:!!deployment.external?.usdt,refetchInterval:300000}});
@@ -35,6 +35,12 @@ const tvlUsd=bnbUsdPrice===undefined?undefined:Number(formatUnits(totalWbnb,18))
 const tvlLabel=tvlUsd===undefined?"—":new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",maximumFractionDigits:0}).format(tvlUsd);
 
 useEffect(()=>{if(!client||!deployment.treasury)return;const unwatch=client.watchContractEvent({address:deployment.treasury,abi:treasuryAbi,onLogs:logs=>setEvents(old=>[...logs.map(l=>({title:l.eventName||"Treasury event",detail:l.transactionHash.slice(0,14)+"…",time:new Date().toLocaleTimeString()})),...old].slice(0,40))});return()=>unwatch();},[client,deployment.treasury]);
+useEffect(()=>{if(!client)return;const stops:(()=>void)[]=[];const watch=(address:Address|undefined,abi:any,labels:Record<string,string>)=>{if(address&&address!==ZERO)stops.push(client.watchContractEvent({address,abi,onLogs:logs=>logs.forEach(log=>setEvents(old=>[{title:labels[log.eventName||""]||"V3 protocol activity",detail:log.transactionHash.slice(0,14)+"…",time:new Date().toLocaleTimeString()},...old].slice(0,40)))}));};
+watch(deployment.v3?.singletonPool,v3PoolAbi,{PoolCreated:"V3 pool created",Swap:"V3 singleton swap",FlashLoan:"V3 flash loan"});
+watch(deployment.v3?.derivativesAndIntents,v3DerivativesAbi,{IntentFilled:"V3 RFQ intent filled",PositionOpened:"V3 perpetual opened",WhaleSliceExecuted:"V3 TWAP whale slice"});
+watch(deployment.v3?.yieldAndSocialEngine,v3YieldAbi,{VaultDeposit:"V3 ALM vault deposit",PredictionCreated:"V3 prediction pool",AuctionFilled:"V3 liquidation auction",GaslessExecuted:"V3 gasless paymaster",FeePaid:"V3 protocol fee"});
+return()=>stops.forEach(stop=>stop());},[client,deployment.v3]);
+
 useEffect(()=>{if(!client)return;const cleanups:(()=>void)[]=[];const push=(title:string,hash:string)=>setEvents(old=>[{title,detail:hash.slice(0,14)+"…",time:new Date().toLocaleTimeString()},...old].slice(0,40));
 if(deployment.launchpad)cleanups.push(client.watchContractEvent({address:deployment.launchpad,abi:launchpadAbi,onLogs:logs=>logs.forEach(log=>{push(log.eventName==="CurveCreated"?"New bonding curve":"Token launched",log.transactionHash);const curve=log.args.curve as Address|undefined;if(curve&&curve!==ZERO)setCurves(old=>old.includes(curve)?old:[...old,curve]);})}));
 for(const pair of Object.values(deployment.pairs||{})){if(pair&&pair!==ZERO)cleanups.push(client.watchContractEvent({address:pair,abi:pairAbi,onLogs:logs=>logs.forEach(log=>push("DEX swap / tax event",log.transactionHash))}));}
