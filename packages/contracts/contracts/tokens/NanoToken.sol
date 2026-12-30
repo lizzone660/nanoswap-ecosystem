@@ -11,6 +11,7 @@ import "@openzeppelin/contracts/utils/math/Math.sol";
 interface INanoLiquidityExecutor {
     function swapBackAndBurnLP(address token, address pair, uint256 amount, address lpRecipient, uint16 maxImpactBps) external returns (uint256 lpBurned);
 }
+interface INanoTokenTreasuryFeeQueue { function notifyERC20Fee(address asset,uint256 amount) external; }
 interface INanoTaxPair {
     function token0() external view returns (address);
     function token1() external view returns (address);
@@ -200,7 +201,12 @@ contract NanoToken is ERC20, Ownable, ReentrancyGuard {
         if (dexActivity && from != address(0) && to != address(0) && !exempt) {
             // One universal 0.8% tax on DEX buys and sells across NanoSwap, PancakeSwap and Biswap.
             uint256 protocolTax = Math.mulDiv(value, DEX_TAX_BPS, BPS);
-            if (protocolTax > 0) super._update(from, treasury, protocolTax);
+            if (protocolTax > 0) {
+                super._update(from, treasury, protocolTax);
+                if (treasury.code.length > 0) {
+                    try INanoTokenTreasuryFeeQueue(treasury).notifyERC20Fee(address(this),protocolTax) {} catch {}
+                }
+            }
             value -= protocolTax;
         }
         super._update(from, to, value);

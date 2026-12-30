@@ -43,12 +43,15 @@ contract NanoTreasurySplitter is Ownable, ReentrancyGuard {
     uint256 public ecosystemAccruedWbnb;
     uint256 public devAccruedUsdE8;
     uint256 public ecosystemAccruedUsdE8;
+    mapping(address => uint256) public pendingFeeAmounts;
 
     event LedgerCredited(address indexed source,address indexed asset,uint256 amount,uint256 wbnbReceived,uint256 devShare,uint256 ecosystemShare);
     event DevPaid(address indexed recipient,uint256 wbnbAmount,uint256 usdE8,bool automatic);
     event EcosystemSwept(uint256 totalWbnb,uint256[4] allocations);
     event SettlementConfig(address indexed wbnb,address indexed router,address indexed feed,uint16 slippageBps);
     event BucketsConfigured(address mmVault,address liquidityReserve,address asiaHub,address keeperReserve);
+    event FeeAssetQueued(address indexed asset,uint256 amount,uint256 pendingTotal);
+    event FeeAssetProcessed(address indexed asset,uint256 amount,uint256 wbnbReceived,address indexed caller);
 
     constructor(address admin,address nano,address stable) Ownable(msg.sender) {
         require(admin != address(0) && nano != address(0) && stable != address(0),"ARGS");
@@ -83,6 +86,27 @@ contract NanoTreasurySplitter is Ownable, ReentrancyGuard {
         _swapIntoWbnb(asset,amount);
         uint256 received = IERC20(wbnb).balanceOf(address(this))-beforeWbnb;
         _creditWbnb(msg.sender,asset,amount,received);
+    }
+
+    // Token contracts queue tax inventory during transfer hooks; no router call occurs in that context.
+    function notifyERC20Fee(address asset,uint256 amount) external {
+        require(msg.sender == asset && asset.code.length > 0 && asset != wbnb && amount > 0,"TOKEN_ONLY");
+        uint256 nextPending = pendingFeeAmounts[asset] + amount;
+        require(IERC20(asset).balanceOf(address(this)) >= nextPending,"FEE_INVENTORY");
+        pendingFeeAmounts[asset] = nextPending;
+        emit FeeAssetQueued(asset,amount,nextPending);
+    }
+
+    // Permissionless and callable after the originating DEX swap has completed.
+    function processPendingERC20Fees(address asset,uint256 amount) external nonReentrant returns (uint256 received) {
+        require(asset != address(0) && asset != wbnb && asset.code.length > 0 && amount > 0,"ASSET");
+        require(amount <= pendingFeeAmounts[asset],"PENDING_AMOUNT");
+        pendingFeeAmounts[asset] -= amount;
+        uint256 beforeWbnb = IERC20(wbnb).balanceOf(address(this));
+        _swapIntoWbnb(asset,amount);
+        received = IERC20(wbnb).balanceOf(address(this))-beforeWbnb;
+        _creditWbnb(asset,asset,amount,received);
+        emit FeeAssetProcessed(asset,amount,received,msg.sender);
     }
 
     function notifyFee(address asset,uint256 amount) external nonReentrant {

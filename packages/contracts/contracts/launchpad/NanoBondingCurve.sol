@@ -10,7 +10,7 @@ interface IPriceFeed {function latestRoundData() external view returns(uint80,in
 interface ICurveMigrationAdapter {function addLiquidityNative(address token,uint256 tokenAmount,address recipient) external payable returns(uint256,uint256,uint256);function pairForToken(address token) external view returns(address);function wbnb() external view returns(address);}
 interface ICurveTokenPairRegistrar {function registerDexPair(address pair,address wbnb) external;}
 interface IRegisteredDexPair { function token0() external view returns(address); function token1() external view returns(address); }
-interface INanoTreasuryFeeCredit { function creditERC20Fee(address asset,uint256 amount) external; }
+interface INanoTreasuryFeeQueue { function notifyERC20Fee(address asset,uint256 amount) external; }
 contract NanoCurveToken is ERC20 {
  using SafeERC20 for IERC20;
  address public immutable creator; address public immutable curve; address public immutable treasury;
@@ -60,7 +60,7 @@ contract NanoCurveToken is ERC20 {
    // Best-effort accounting notification: tax transfers must never fail because
    // an older or partially configured treasury does not expose the hook yet.
    if(treasury.code.length>0) {
-    try INanoTreasuryFeeCredit(treasury).creditERC20Fee(address(this),treasuryPart) {} catch {}
+    try INanoTreasuryFeeQueue(treasury).notifyERC20Fee(address(this),treasuryPart) {} catch {}
    }
   }
   if(creatorPart>0)super._update(from,creator,creatorPart);

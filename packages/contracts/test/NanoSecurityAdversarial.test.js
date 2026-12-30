@@ -83,4 +83,34 @@ describe("NanoSwap adversarial security regressions", function () {
     expect(await treasury.ecosystemAccruedUsdE8()).eq(100000000n);
   });
 
+  it("queues canonical NANO DEX tax during the swap and converts it after the pair call returns", async function () {
+    const [owner, trader] = await ethers.getSigners();
+    const placeholderNano = await deploy("MockERC20", "Placeholder", "PH", 18);
+    const usdt = await deploy("MockERC20", "Tether", "USDT", 18);
+    const wbnb = await deploy("MockWBNB");
+    const feed = await deploy("AdversarialChainlinkFeed", 8, 200000000000n);
+    const treasury = await deploy("NanoTreasurySplitter", owner.address, await placeholderNano.getAddress(), await usdt.getAddress());
+    const token = await deploy("NanoToken", await treasury.getAddress(), E("100000000000"));
+    const factory = await deploy("NanoDexFactory", await treasury.getAddress());
+    const router = await deploy("NanoDexRouter", await factory.getAddress(), await wbnb.getAddress());
+    await treasury.configureSettlement(await wbnb.getAddress(), await router.getAddress(), await feed.getAddress(), 100, 86400);
+    await wbnb.deposit({ value: E("10") });
+    await token.approve(await router.getAddress(), E("1000000"));
+    await wbnb.approve(await router.getAddress(), E("10"));
+    await router.addLiquidity(await token.getAddress(), await wbnb.getAddress(), E("1000000"), E("10"), owner.address);
+    const pair = await factory.getPair(await token.getAddress(), await wbnb.getAddress());
+    await token.setNanoSwapPair(pair);
+    await token.setTradingLaunched();
+    await wbnb.connect(trader).deposit({ value: E("1") });
+    await wbnb.connect(trader).approve(await router.getAddress(), E("1"));
+    const deadline = (await ethers.provider.getBlock("latest")).timestamp + 120;
+    await router.connect(trader).swapExactTokensForTokensSupportingFeeOnTransferTokens(E("0.1"), 0, [await wbnb.getAddress(), await token.getAddress()], trader.address, deadline);
+    const queued = await treasury.pendingFeeAmounts(await token.getAddress());
+    expect(queued).gt(0n);
+    const devBefore = await treasury.devAccruedWbnb();
+    await treasury.processPendingERC20Fees(await token.getAddress(), queued);
+    expect(await treasury.pendingFeeAmounts(await token.getAddress())).eq(0n);
+    expect(await treasury.devAccruedWbnb()).gt(devBefore);
+  });
+
 });
