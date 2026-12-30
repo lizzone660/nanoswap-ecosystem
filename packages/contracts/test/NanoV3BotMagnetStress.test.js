@@ -67,8 +67,11 @@ describe("NanoSwap V3 bot-magnet engine", function () {
     const account=await derivatives.accountKey(trader.address,9);
     const key=ethers.keccak256(ethers.AbiCoder.defaultAbiCoder().encode(["bytes32","uint256","uint128"],[account,receipt.blockNumber,ethers.parseEther("0.2")]));
     await expect(derivatives.connect(trader).closePerp(key,ethers.parseEther("0.01"))).to.be.revertedWith("ORACLE_ONLY");
-    const before=await wbnb.balanceOf(trader.address);
+    const marginBefore=await derivatives.subAccountMargin(account);
     await derivatives.connect(owner).closePerp(key,0);
+    expect(await derivatives.subAccountMargin(account)).to.be.gt(marginBefore);
+    const before=await wbnb.balanceOf(trader.address);
+    await derivatives.connect(trader).withdrawMargin(9,ethers.parseEther("0.04"));
     expect(await wbnb.balanceOf(trader.address)).to.be.gt(before);
   });
 
