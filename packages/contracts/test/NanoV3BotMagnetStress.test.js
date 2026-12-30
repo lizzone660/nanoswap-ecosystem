@@ -326,6 +326,30 @@ describe("NanoSwap V3 bot-magnet engine", function () {
     }
   });
 
+  it("measures two-hop singleton gas against a two-pair NanoDexRouter route",async function(){
+    const {owner,wbnb,usdt,treasury,pool,id,router,factory,deploy}=await fixture();
+    const usdc=await deploy("MockERC20","USD Coin","USDC",18);
+    await wbnb.approve(router.target,ethers.parseEther("1"));
+    await usdt.approve(router.target,ethers.parseEther("4000"));
+    await usdc.approve(router.target,ethers.parseEther("2000"));
+    await router.addLiquidity(wbnb.target,usdt.target,ethers.parseEther("1"),ethers.parseEther("2000"),owner.address);
+    await router.addLiquidity(usdt.target,usdc.target,ethers.parseEther("2000"),ethers.parseEther("2000"),owner.address);
+    const amount=ethers.parseEther("0.1");
+    await wbnb.approve(pool.target,amount);
+    const v3Tx=await pool.multiHopSwap([id,id],[true,false],amount,1,owner.address);
+    const v3Receipt=await v3Tx.wait();
+    await wbnb.approve(router.target,amount);
+    const deadline=BigInt((await ethers.provider.getBlock("latest")).timestamp+600);
+    const routerTx=await router.swapExactTokensForTokens(amount,1,[wbnb.target,usdt.target,usdc.target],owner.address,deadline);
+    const routerReceipt=await routerTx.wait();
+    const v3Gas=v3Receipt.gasUsed,routerGas=routerReceipt.gasUsed;
+    const saved=routerGas>v3Gas?routerGas-v3Gas:0n;
+    const pct=routerGas>0n?saved*10_000n/routerGas:0n;
+    console.log("GAS_BENCHMARK two_hop_singleton="+v3Gas.toString()+" two_pair_router="+routerGas.toString()+" saved="+saved.toString()+" savings_bps="+pct.toString());
+    expect(v3Gas).to.be.gt(0);
+    expect(routerGas).to.be.gt(0);
+  });
+
   it("settles a funded buyback auction permissionlessly and burns the purchased token",async function(){
     const {owner,trader,wbnb,usdt,treasury,deploy}=await fixture();
     const dead="0x000000000000000000000000000000000000dEaD";
