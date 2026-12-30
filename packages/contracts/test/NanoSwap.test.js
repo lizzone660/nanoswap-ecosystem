@@ -24,8 +24,8 @@ describe("NanoSwap Milestone 2",function(){
   const feed=await deployMock("MockPriceFeed",8,200000000000n),l=await deployMock("NanoLaunchpad",treasurySigner.address,await feed.getAddress(),[owner.address,alice.address,bob.address]);
   const curveTokenDeployer0 = await deployMock("NanoCurveTokenDeployer");
   await l.setTokenDeployer(await curveTokenDeployer0.getAddress());
-  expect(await l.PROMO_COUNT()).eq(50n);expect(await l.curveFeeBpsForIndex(200)).eq(0);expect(await l.curveFeeBpsForIndex(201)).eq(25);expect(await l.curveFeeBpsForIndex(5999)).eq(25);
-  expect(await l.migrationFeeUsdE8ForIndex(200)).eq(150000000n);expect(await l.migrationFeeUsdE8ForIndex(201)).eq(200000000n);
+  expect(await l.PROMO_COUNT()).eq(50n);expect(await l.curveFeeBpsForIndex(50)).eq(0);expect(await l.curveFeeBpsForIndex(51)).eq(25);expect(await l.curveFeeBpsForIndex(5999)).eq(25);
+  expect(await l.migrationFeeUsdE8ForIndex(50)).eq(5000000000n);expect(await l.migrationFeeUsdE8ForIndex(51)).eq(5000000000n);
   const v=await l.minimumDevBuyWei(),promo=await l.minimumPromoDevBuyWei();expect(v).eq(E("0.005"));expect(promo).eq(E("0.0125"));await expect(l.connect(bob).createToken("Underpaid","LOW",E("1000000000"),0,0,0,{value:promo-1n})).revertedWith("PROMO_DEV_BUY");await l.connect(alice).createToken("One","ONE",E("1000000000"),0,0,0,{value:promo});await l.connect(alice).createToken("Two","TWO",E("1000000000"),0,0,0,{value:promo});
   await expect(l.connect(alice).createToken("Three","THR",E("1000000"),0,0,0,{value:v})).revertedWith("FREE_LIMIT");
   await l.pause();await expect(l.connect(bob).createToken("Paused","P","1000000",0,0,0,{value:v})).reverted;
@@ -76,20 +76,23 @@ describe("NanoSwap Milestone 2",function(){
    await n.setExternalDexPair(admin.address,true);await n.connect(alice).transfer(admin.address,E("100"));expect(await n.balanceOf(admin.address)).eq(E("99.2"));expect(await n.balanceOf(treasurySigner.address)).eq(E("0.8"));
   });
 
-it("values BNB in USDT through the live NanoDexRouter quote",async()=>{
-  const w=await deployMock("MockWBNB"),u=await deployMock("MockERC20","USDT","USDT",18),n=await deployMock("MockERC20","NANO","NANO",18),tr=await deployMock("NanoTreasurySplitter",admin.address,await n.getAddress(),await u.getAddress()),f=await deployMock("NanoDexFactory",await tr.getAddress()),r=await deployMock("NanoDexRouter",await f.getAddress(),await w.getAddress());
-  await f.createPair(await w.getAddress(),await u.getAddress());const pair=await ethers.getContractAt("NanoDexPair",await f.getPair(await w.getAddress(),await u.getAddress()));await w.deposit({value:E("1")});await w.transfer(await pair.getAddress(),E("1"));await u.transfer(await pair.getAddress(),E("2000"));await pair.mint(owner.address);
-  await tr.configureValuation(await r.getAddress(),await w.getAddress(),100);await owner.sendTransaction({to:await tr.getAddress(),value:E("0.1")});const quote=await r.getAmountsOut(E("0.1"),[await w.getAddress(),await u.getAddress()]);expect(await tr.bnbValueUsdt()).eq(quote[1]);
- });
- it("distributes treasury 50/12.5/12.5/12.5/12.5 through concrete adapters and burns LP",async()=>{
-  const usdt=await deployMock("MockERC20","USDT","USDT",18),n=await deployMock("NanoToken",treasurySigner.address,E("1000000"));
-  const tr=await deployMock("NanoTreasurySplitter",admin.address,await n.getAddress(),await usdt.getAddress());
-  const w=await deployMock("MockWBNB"),routers=[],adapters=[];await w.deposit({value:E("1000")});
-  for(let i=0;i<3;i++){const r=await deployMock("MockV2Router");await n.transfer(await r.getAddress(),E("100000"));await w.transfer(await r.getAddress(),E("100"));routers.push(r);const a=await deployMock("TriDexRouterAdapter",await r.getAddress(),await n.getAddress(),await w.getAddress(),await tr.getAddress(),false);adapters.push(a);}
-  await tr.configureAdapters(await adapters[0].getAddress(),await adapters[1].getAddress(),await adapters[2].getAddress());const vault=await deployMock("MockLiquidityAdapter",await n.getAddress());await tr.setMMVault(await vault.getAddress());await usdt.transfer(await tr.getAddress(),E("100"));
-  await tr.distributeTreasury();expect(await usdt.balanceOf(admin.address)).eq(E("50"));expect(await usdt.balanceOf(await vault.getAddress())).eq(E("12.5"));
-  for(const r of routers)expect(await r.balanceOf(DEAD)).gt(0);
-  expect(await routers[0].balanceOf(DEAD)).eq(E("6.25"));expect(await routers[1].balanceOf(DEAD)).eq(E("6.25"));expect(await routers[2].balanceOf(DEAD)).eq(E("6.25"));
-   expect(await usdt.balanceOf(await tr.getAddress())).eq(0);
- });
+it("wraps native BNB into WBNB and accrues a normalized 50/50 ledger",async()=>{
+  const w=await deployMock("MockWBNB"),u=await deployMock("MockERC20","USDT","USDT",18),n=await deployMock("MockERC20","NANO","NANO",18);
+  const feed=await deployMock("MockPriceFeed",8,200000000000n),sink=await deployMock("MockFeeSink"),factory=await deployMock("NanoDexFactory",await sink.getAddress());
+  const router=await deployMock("NanoDexRouter",await factory.getAddress(),await w.getAddress());
+  const tr=await deployMock("NanoTreasurySplitter",admin.address,await n.getAddress(),await u.getAddress());
+  await tr.configureSettlement(await w.getAddress(),await router.getAddress(),await feed.getAddress(),100,86400);
+  await owner.sendTransaction({to:await tr.getAddress(),value:E("1")});
+  expect(await w.balanceOf(await tr.getAddress())).eq(E("1"));
+  expect(await tr.devAccruedWbnb()).eq(E("0.5"));
+  expect(await tr.ecosystemAccruedWbnb()).eq(E("0.5"));
+  expect(await tr.devAccruedUsdE8()).eq(100000000000n);
+  expect(await tr.ecosystemAccruedUsdE8()).eq(100000000000n);
+});
+it("rejects manual dev claims from callers other than NANO_ADMIN_PROFIT_WALLET",async()=>{
+  const w=await deployMock("MockWBNB"),u=await deployMock("MockERC20","USDT","USDT",18),n=await deployMock("MockERC20","NANO","NANO",18);
+  const tr=await deployMock("NanoTreasurySplitter",admin.address,await n.getAddress(),await u.getAddress());
+  await expect(tr.connect(alice).claimDevRevenue()).revertedWith("ADMIN_ONLY");
+});
+
 });
