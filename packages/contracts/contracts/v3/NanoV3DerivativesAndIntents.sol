@@ -60,12 +60,13 @@ contract NanoV3DerivativesAndIntents is Ownable,ReentrancyGuard {
   positions[posKey]=Position(msg.sender,subId,uint128(required),notional,leverage,isLong,true);emit PositionOpened(posKey,msg.sender,leverage,isLong,required,notional,fee);
  }
  function closePerp(bytes32 key,int128 pnl) external nonReentrant {
-  Position storage p=positions[key];require(p.open&&p.trader==msg.sender,"POSITION_OWNER");p.open=false;
+  Position storage p=positions[key];require(msg.sender==oracleSigner&&p.open,"ORACLE_ONLY");p.open=false;
   uint256 payout=uint256(p.collateral);
   if(pnl<0){uint256 loss=uint256(uint128(-pnl));payout=loss>=payout?0:payout-loss;}else payout+=uint256(uint128(pnl));
-  subAccountMargin[accountKey(msg.sender,p.subId)]+=payout;
-  IERC20(wbnb).safeTransfer(msg.sender,payout);
-  emit PositionClosed(key,msg.sender,payout,pnl);
+  require(IERC20(wbnb).balanceOf(address(this))>=payout,"INSUFFICIENT_MARGIN_POOL");
+  subAccountMargin[accountKey(p.trader,p.subId)]+=payout;
+  IERC20(wbnb).safeTransfer(p.trader,payout);
+  emit PositionClosed(key,p.trader,payout,pnl);
  }
  function createWhaleOrder(address token,address recipient,uint128 total,uint32 slices,uint64 interval) external returns(uint256 id){
   require(token!=address(0)&&recipient!=address(0)&&total>0&&slices>0&&slices<=total&&slices<=10_000&&interval>0,"ORDER");
