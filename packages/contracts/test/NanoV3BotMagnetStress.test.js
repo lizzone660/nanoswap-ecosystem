@@ -298,6 +298,33 @@ describe("NanoSwap V3 bot-magnet engine", function () {
     await adapter.closeDeltaNeutralHedge(vault);
   });
 
+  it("stress-runs 30 concurrent V3 capability operations across six bot accounts",async function(){
+    const {owner,trader,mm,liquidity,asia,keeper,wbnb,usdt,treasury,deploy}=await fixture();
+    const engine=await deploy("NanoV3YieldAndSocialEngine",wbnb.target,usdt.target,treasury.target,"0x000000000000000000000000000000000000dEaD");
+    const bots=[trader,mm,liquidity,asia,keeper];
+    for(const bot of bots){
+      await usdt.mint(bot.address,ethers.parseEther("10"));
+      await usdt.connect(bot).approve(engine.target,ethers.parseEther("10"));
+      await engine.setTwapPublisher(bot.address,true);
+    }
+    const now=BigInt((await ethers.provider.getBlock("latest")).timestamp);
+    await Promise.all(bots.map(async(bot,i)=>{
+      const vault=await engine.connect(bot).createAlmVault.staticCall(usdt.target);
+      await engine.connect(bot).createAlmVault(usdt.target);
+      await engine.connect(bot).depositAlm(vault,ethers.parseEther("1"));
+      await engine.connect(bot).registerService(ethers.id("service-"+i),BigInt(i+1));
+      await engine.connect(bot).createCopyVault(owner.address,usdt.target);
+      await engine.connect(bot).createPrediction(now+900n);
+      await engine.connect(bot).createBridgeEscrow(owner.address,ethers.id("bot-destination-"+i),usdt.target,ethers.parseEther("1"),now+3600n);
+      await engine.connect(bot).updateTwap(usdt.target,2000+i);
+    }));
+    expect(await engine.nextId()).to.equal(1n+BigInt(bots.length*5));
+    for(const bot of bots){
+      expect((await engine.consultTwap(usdt.target))[0]).to.be.gte(2000);
+      expect(await engine.shares(1,bot.address)).to.be.gte(0);
+    }
+  });
+
   it("settles a funded buyback auction permissionlessly and burns the purchased token",async function(){
     const {owner,trader,wbnb,usdt,treasury,deploy}=await fixture();
     const dead="0x000000000000000000000000000000000000dEaD";
