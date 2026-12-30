@@ -73,21 +73,25 @@ contract NanoV3SingletonPool is Ownable, ReentrancyGuard {
         uint256 reserveOut=wbnbForToken?p.tokenReserve:p.wbnbReserve;
         require(reserveIn>0 && reserveOut>0,"LIQUIDITY");
         uint256 feeRate=uint256(p.fee)+p.volatilityFee;
-        uint256 fee=amountIn*feeRate/FEE_DENOMINATOR;
-        uint256 net=amountIn-fee;
-        amountOut=net*reserveOut/(reserveIn+net);
-        require(amountOut>=minOut && amountOut>0 && amountOut<reserveOut,"SLIPPAGE");
+        uint256 fee;
         if(wbnbForToken){
+            fee=amountIn*feeRate/FEE_DENOMINATOR;
+            uint256 net=amountIn-fee;
+            amountOut=net*reserveOut/(reserveIn+net);
+            require(amountOut>=minOut && amountOut>0 && amountOut<reserveOut,"SLIPPAGE");
             IERC20(wbnb).safeTransferFrom(msg.sender,address(this),amountIn);
             p.wbnbReserve+=uint112(net); p.tokenReserve-=uint112(amountOut);
             IERC20(p.token).safeTransfer(recipient,amountOut);
-            if(fee>0){ IERC20(wbnb).safeTransfer(treasury,fee); INanoV3Treasury(treasury).notifyFee(wbnb,fee); }
         } else {
+            uint256 grossOut=amountIn*reserveOut/(reserveIn+amountIn);
+            fee=grossOut*feeRate/FEE_DENOMINATOR;
+            amountOut=grossOut-fee;
+            require(amountOut>=minOut && amountOut>0 && grossOut<reserveOut,"SLIPPAGE");
             IERC20(p.token).safeTransferFrom(msg.sender,address(this),amountIn);
-            p.tokenReserve+=uint112(amountIn); p.wbnbReserve-=uint112(amountOut+fee);
+            p.tokenReserve+=uint112(amountIn); p.wbnbReserve-=uint112(grossOut);
             IERC20(wbnb).safeTransfer(recipient,amountOut);
-            if(fee>0){ IERC20(wbnb).safeTransfer(treasury,fee); INanoV3Treasury(treasury).notifyFee(wbnb,fee); }
         }
+        if(fee>0){ IERC20(wbnb).safeTransfer(treasury,fee); INanoV3Treasury(treasury).notifyFee(wbnb,fee); }
         emit Swap(id,msg.sender,recipient,wbnbForToken,amountIn,amountOut,fee);
     }
     function multicall(bytes[] calldata calls) external payable returns(bytes[] memory results) {
