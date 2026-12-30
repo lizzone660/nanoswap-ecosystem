@@ -1,5 +1,5 @@
 import type { Address } from "viem";
-export type Deployment={chainId:number;treasury?:Address;nano?:Address;nanoRouter?:Address;launchpad?:Address;migrationController?:Address;marketReserveVault?:Address;v2?:{defiVaults?:Address;socialFi?:Address;commerceB2B?:Address};ecosystem?:{mmVault?:Address;rebateAndAsiaHub?:Address;botRouter?:Address;smartOrders?:Address};external?:{wbnb?:Address;usdt?:Address;priceFeed?:Address;adminProfitWallet?:Address};pairs?:Record<string,Address>};
+export type Deployment={chainId:number;curveAddresses?:Address[];treasury?:Address;nano?:Address;nanoRouter?:Address;launchpad?:Address;migrationController?:Address;marketReserveVault?:Address;v2?:{defiVaults?:Address;socialFi?:Address;commerceB2B?:Address};ecosystem?:{mmVault?:Address;rebateAndAsiaHub?:Address;botRouter?:Address;smartOrders?:Address};external?:{wbnb?:Address;usdt?:Address;priceFeed?:Address;adminProfitWallet?:Address};pairs?:Record<string,Address>};
 const env=import.meta.env;
 const addr=(v?:string)=>v&&/^0x[a-fA-F0-9]{40}$/.test(v)?v as Address:undefined;
 export const ZERO="0x0000000000000000000000000000000000000000" as Address;
