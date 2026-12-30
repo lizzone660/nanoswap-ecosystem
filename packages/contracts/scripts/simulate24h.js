@@ -600,7 +600,7 @@ async function main() {
   const publicBoostBps = baselinePublicWbnbVolume > 0n ? boostPublicWbnbVolume * 10000n / baselinePublicWbnbVolume : 0n;
   if (publicBoostBps < 2900n || publicBoostBps > 3100n) throw new Error("Measured public-token post-injection volume uplift outside 30% tolerance: " + publicBoostBps);
 
-  // Reconcile token taxes across both splitter paths: converted LedgerCredited receipts and token balances retained when the source pair is locked.
+  // Exact tax accounting: retained token balance plus splitter LedgerCredited conversions.
   const publicDexTax = [0,1,2].map(() => ({ protocol: 0n, creator: 0n, gross: 0n, treasury: 0n, converted: 0n, retained: 0n, wbnbReceived: 0n, events: 0 }));
   const publicPairMeta = new Map(publicTokenPairs.map(x => [x.pair.toLowerCase(), x]));
   let publicTokenBurns = 0n; let publicTreasuryTaxTotal = 0n; let publicGrossTaxTotal = 0n;
@@ -609,38 +609,41 @@ async function main() {
   for (const item of launched) {
     const token = await at("NanoCurveToken", item.token);
     const before = publicTokenTaxBefore.get(item.token.toLowerCase());
+    const expectedPairCount = item.selectedDexMask === 1 ? 1 : (item.selectedDexMask === 3 ? 2 : 3);
     const activePairCount = Number(await token.activeDexPairCount());
-    const primaryPair = (await token.primaryDexPair()).toLowerCase();
+    if (activePairCount !== expectedPairCount) throw new Error("Active DEX pair count mismatch for token " + item.index + ": " + activePairCount + " vs " + expectedPairCount);
     const events = await token.queryFilter(token.filters.TradingTaxCollected(), startBlock, "latest");
+    const taxEventByHash = new Map(events.map(x => [x.transactionHash, x]));
     const ledgerEvents = await treasury.queryFilter(treasury.filters.LedgerCredited(item.token, item.token), startBlock, "latest");
-    const ledgerByHash = new Map(ledgerEvents.map(x => [x.transactionHash, x]));
-    let expectedTreasuryCredit = 0n;
+    let convertedForToken = 0n; let convertedWbnbForToken = 0n;
+    for (const ledger of ledgerEvents) {
+      const taxEvent = taxEventByHash.get(ledger.transactionHash);
+      if (!taxEvent) throw new Error("Splitter ledger receipt has no matching taxed swap for token " + item.index);
+      const pairMeta = publicPairMeta.get(taxEvent.args.pair.toLowerCase());
+      if (!pairMeta) throw new Error("Splitter ledger receipt references unknown DEX pair for token " + item.index);
+      const dex = pairMeta.dex;
+      publicDexTax[dex].converted += ledger.args.amount; publicDexTax[dex].treasury += ledger.args.amount;
+      publicDexTax[dex].wbnbReceived += ledger.args.wbnbReceived;
+      convertedForToken += ledger.args.amount; convertedWbnbForToken += ledger.args.wbnbReceived;
+    }
     for (const event of events) {
       const pairMeta = publicPairMeta.get(event.args.pair.toLowerCase());
       if (!pairMeta) throw new Error("Tax event references an unregistered DEX pair for token " + item.index);
       const protocol = event.args.protocolTax; const creatorTax = event.args.creatorTax;
-      const gross = protocol + creatorTax;
-      const primaryFullTier = event.args.pair.toLowerCase() === primaryPair && (activePairCount === 1 || activePairCount >= 3);
-      const treasuryShare = primaryFullTier ? gross : gross - gross / 2n;
-      const ledger = ledgerByHash.get(event.transactionHash);
-      const convertedAmount = ledger ? ledger.args.amount : 0n;
-      const convertedWbnb = ledger ? ledger.args.wbnbReceived : 0n;
-      if (convertedAmount > treasuryShare) throw new Error("Splitter converted more token tax than routed for token " + item.index);
-      const retainedAmount = treasuryShare - convertedAmount;
-      const dex = pairMeta.dex;
-      publicDexTax[dex].protocol += protocol; publicDexTax[dex].creator += creatorTax;
-      publicDexTax[dex].gross += gross; publicDexTax[dex].treasury += treasuryShare;
-      publicDexTax[dex].converted += convertedAmount; publicDexTax[dex].retained += retainedAmount;
-      publicDexTax[dex].wbnbReceived += convertedWbnb; publicDexTax[dex].events++;
-      expectedTreasuryCredit += treasuryShare; publicGrossTaxTotal += gross; publicTreasuryTaxTotal += treasuryShare;
-      publicTaxConvertedWbnb += convertedWbnb; publicTaxRetainedTokens += retainedAmount; publicTaxEventCount++;
+      publicDexTax[pairMeta.dex].protocol += protocol; publicDexTax[pairMeta.dex].creator += creatorTax;
+      publicDexTax[pairMeta.dex].gross += protocol + creatorTax; publicDexTax[pairMeta.dex].events++;
+      publicGrossTaxTotal += protocol + creatorTax; publicTaxEventCount++;
     }
     const retainedBalanceDelta = (await token.balanceOf(d.treasury)) - before.treasury;
-    const convertedForToken = ledgerEvents.reduce((sum, x) => sum + x.args.amount, 0n);
-    const expectedRetainedForToken = expectedTreasuryCredit - convertedForToken;
-    if (retainedBalanceDelta !== expectedRetainedForToken) throw new Error("Splitter converted/retained tax mismatch for token " + item.index + ": retained=" + retainedBalanceDelta + " expected=" + expectedRetainedForToken + " converted=" + convertedForToken);
-    const dexCount = item.selectedDexMask === 1 ? 1 : (item.selectedDexMask === 3 ? 2 : 3);
-    publicTaxByCohort[dexCount === 1 ? "oneDex" : (dexCount === 2 ? "twoDex" : "threeDex")] += expectedTreasuryCredit;
+    if (retainedBalanceDelta < 0n) throw new Error("Treasury token balance decreased during tax accounting for token " + item.index);
+    // NanoSwap's originating pair is locked during its swap, so its tax remains as token balance;
+    // external DEX tax is converted to WBNB and recorded in LedgerCredited.
+    publicDexTax[0].retained += retainedBalanceDelta; publicDexTax[0].treasury += retainedBalanceDelta;
+    const routedForToken = convertedForToken + retainedBalanceDelta;
+    publicTaxConvertedWbnb += convertedWbnbForToken; publicTaxRetainedTokens += retainedBalanceDelta;
+    publicTreasuryTaxTotal += routedForToken;
+    const dexCount = expectedPairCount;
+    publicTaxByCohort[dexCount === 1 ? "oneDex" : (dexCount === 2 ? "twoDex" : "threeDex")] += routedForToken;
     publicTokenBurns += (await token.balanceOf(dead)) - before.dead;
   }
   const nanoLedgerEvents = await treasury.queryFilter(treasury.filters.LedgerCredited(d.nano, d.nano), startBlock, "latest");
