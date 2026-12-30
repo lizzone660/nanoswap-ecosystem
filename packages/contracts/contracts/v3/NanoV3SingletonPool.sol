@@ -67,6 +67,40 @@ contract NanoV3SingletonPool is Ownable, ReentrancyGuard {
     function swapExactInput(uint256 id,bool wbnbForToken,uint256 amountIn,uint256 minOut,address recipient) public nonReentrant returns(uint256 amountOut) {
         amountOut=_swap(id,wbnbForToken,amountIn,minOut,recipient);
     }
+    function multiHopSwap(uint256[] calldata poolIds,bool[] calldata directions,uint256 amountIn,uint256 minOut,address recipient) external nonReentrant returns(uint256 amountOut) {
+        require(poolIds.length>=2 && poolIds.length==directions.length && amountIn>0 && recipient!=address(0),"ROUTE");
+        address currentToken=wbnb; uint256 running=amountIn;
+        for(uint256 i;i<poolIds.length;i++){
+            Pool storage p=pools[poolIds[i]]; require(p.enabled,"POOL");
+            bool wbnbForToken=directions[i];
+            address expectedIn=wbnbForToken?wbnb:p.token;
+            require(currentToken==expectedIn,"PATH");
+            uint256 reserveIn=wbnbForToken?p.wbnbReserve:p.tokenReserve;
+            uint256 reserveOut=wbnbForToken?p.tokenReserve:p.wbnbReserve;
+            require(reserveIn>0&&reserveOut>0,"LIQUIDITY");
+            uint256 rate=uint256(p.fee)+p.volatilityFee; uint256 fee;
+            if(wbnbForToken){
+                fee=running*rate/FEE_DENOMINATOR; uint256 net=running-fee;
+                amountOut=net*reserveOut/(reserveIn+net);
+                require(amountOut>0&&amountOut<reserveOut,"OUTPUT");
+                p.wbnbReserve+=uint112(net);p.tokenReserve-=uint112(amountOut);
+            }else{
+                uint256 gross=running*reserveOut/(reserveIn+running);
+                fee=gross*rate/FEE_DENOMINATOR;amountOut=gross-fee;
+                require(amountOut>0&&gross<reserveOut,"OUTPUT");
+                p.tokenReserve+=uint112(running);p.wbnbReserve-=uint112(gross);
+            }
+            if(i==0) IERC20(currentToken).safeTransferFrom(msg.sender,address(this),running);
+            if(fee>0){IERC20(wbnb).safeTransfer(treasury,fee);INanoV3Treasury(treasury).notifyFee(wbnb,fee);}
+            address outputToken=wbnbForToken?p.token:wbnb;
+            if(i+1==poolIds.length) IERC20(outputToken).safeTransfer(recipient,amountOut);
+            else IERC20(outputToken).safeTransfer(address(this),amountOut);
+            emit Swap(poolIds[i],msg.sender,recipient,wbnbForToken,running,amountOut,fee);
+            currentToken=outputToken;running=amountOut;
+        }
+        require(amountOut>=minOut,"SLIPPAGE");
+    }
+
     function _swap(uint256 id,bool wbnbForToken,uint256 amountIn,uint256 minOut,address recipient) internal returns(uint256 amountOut) {
         Pool storage p=pools[id]; require(p.enabled && amountIn>0 && recipient!=address(0),"SWAP");
         uint256 reserveIn=wbnbForToken?p.wbnbReserve:p.tokenReserve;
