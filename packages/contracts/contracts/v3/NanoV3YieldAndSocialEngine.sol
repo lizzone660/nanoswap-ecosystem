@@ -174,7 +174,7 @@ contract NanoV3YieldAndSocialEngine is Ownable,ReentrancyGuard {
  function completeBridgeEscrowWithAttestations(uint256 id,bytes[] calldata signatures) external nonReentrant {
   BridgeEscrow storage b=bridgeEscrows[id];require(!b.completed&&b.expiry>block.timestamp&&signatures.length>=2,"BRIDGE");
   bytes32 structHash=keccak256(abi.encode(BRIDGE_TYPEHASH,id,b.sender,b.recipient,b.destination,b.asset,b.amount,b.expiry,block.chainid,address(this)));
-  bytes32 digest=keccak256(abi.encodePacked("\\x19\\x01",BRIDGE_DOMAIN_SEPARATOR,structHash));
+  bytes32 digest=keccak256(abi.encodePacked("\x19\x01",BRIDGE_DOMAIN_SEPARATOR,structHash));
   address previous=address(0);
   for(uint256 i;i<signatures.length;i++){address signer=digest.recover(signatures[i]);require(signer>previous&&authorizedRelayers[signer],"RELAYER_SET");previous=signer;}
   b.completed=true;IERC20(b.asset).safeTransfer(b.recipient,b.amount);emit BridgeEscrowCompleted(id);
