@@ -30,6 +30,9 @@ async function main() {
     "VITE_MM_VAULT_ADDRESS=" + d.ecosystem.mmVault, "VITE_REBATE_HUB_ADDRESS=" + d.ecosystem.rebateAndAsiaHub,
     "VITE_DEFI_VAULT_V2_ADDRESS=" + d.v2.defiVaults, "VITE_SOCIAL_FI_V2_ADDRESS=" + d.v2.socialFi,
     "VITE_COMMERCE_B2B_V2_ADDRESS=" + d.v2.commerceB2B,
+    "VITE_V3_SINGLETON_POOL_ADDRESS=" + d.v3.singletonPool,
+    "VITE_V3_DERIVATIVES_ADDRESS=" + d.v3.derivativesAndIntents,
+    "VITE_V3_YIELD_ADDRESS=" + d.v3.yieldAndSocialEngine,
     "VITE_ADMIN_PROFIT_WALLET=" + (d.external.adminProfitWallet || d.deployer), ""
   ].join("\n");
   fs.mkdirSync(path.dirname(dashboardEnvPath), { recursive: true });
@@ -151,6 +154,67 @@ async function main() {
     await (await commerce.connect(user).mintReputationSbt()).wait();
     if (i % 5 === 0) await advance(900);
   }
+
+  // V3 singleton pools, multi-asset swaps and flash-loan fee settlement.
+  const v3Pool = await at("NanoV3SingletonPool", d.v3.singletonPool);
+  const v3Derivatives = await at("NanoV3DerivativesAndIntents", d.v3.derivativesAndIntents);
+  const v3Yield = await at("NanoV3YieldAndSocialEngine", d.v3.yieldAndSocialEngine);
+  const v3PoolId = BigInt(d.v3.poolIds.usdtWbnb);
+  await (await usdt.connect(admin).mint(await admin.getAddress(), usd(1000))).wait();
+  await (await wbnb.connect(admin).approve(await v3Pool.getAddress(), E("0.2"))).wait();
+  await (await usdt.connect(admin).approve(await v3Pool.getAddress(), usd(400))).wait();
+  await (await v3Pool.addLiquidity(v3PoolId, E("0.2"), usd(400))).wait();
+  let v3SwapCount = 0;
+  for (let i = 1; i < users.length; i++) {
+    const user = users[i];
+    await (await wbnb.connect(user).approve(await v3Pool.getAddress(), E("0.002"))).wait();
+    await (await v3Pool.connect(user).swapExactInput(v3PoolId, true, E("0.001"), 1, await user.getAddress())).wait();
+    await (await usdt.connect(user).approve(await v3Pool.getAddress(), usd(1))).wait();
+    await (await v3Pool.connect(user).swapExactInput(v3PoolId, false, usd(1), 1, await user.getAddress())).wait();
+    v3SwapCount += 2;
+    if (i % 5 === 0) await advance(60);
+  }
+  const FlashReceiver = await ethers.getContractFactory("NanoV3FlashLoanTestReceiver");
+  const flashReceiver = await FlashReceiver.deploy(await v3Pool.getAddress()); await flashReceiver.waitForDeployment();
+  await (await wbnb.connect(admin).transfer(await flashReceiver.getAddress(), E("0.01"))).wait();
+  await (await flashReceiver.borrow(d.external.wbnb, E("0.01"))).wait();
+
+  // Perpetual sub-account collateral, signed solver intent, and paced TWAP whale slices.
+  const trader = users[1];
+  await (await wbnb.connect(trader).approve(await v3Derivatives.getAddress(), E("0.2"))).wait();
+  await (await v3Derivatives.connect(trader).depositMargin(7, E("0.1"))).wait();
+  const perpKey = await v3Derivatives.connect(trader).openPerp.staticCall(7, E("0.2"), 5, true);
+  await (await v3Derivatives.connect(trader).openPerp(7, E("0.2"), 5, true)).wait();
+  await (await v3Derivatives.connect(trader).closePerp(perpKey, 0)).wait();
+  await (await usdt.connect(trader).approve(await v3Derivatives.getAddress(), usd(30))).wait();
+  const whaleId = await v3Derivatives.connect(trader).createWhaleOrder.staticCall(d.external.usdt, await users[2].getAddress(), usd(30), 3, 300);
+  await (await v3Derivatives.connect(trader).createWhaleOrder(d.external.usdt, await users[2].getAddress(), usd(30), 3, 300)).wait();
+  for (let slice = 0; slice < 3; slice++) { await advance(300); await (await v3Derivatives.executeWhaleSlice(whaleId)).wait(); }
+
+  // V3 ALM deposits, vesting escrow, five-minute prediction pool and Dutch liquidation auction.
+  const vaultId = await v3Yield.createAlmVault.staticCall(d.external.usdt);
+  await (await v3Yield.createAlmVault(d.external.usdt)).wait();
+  await (await usdt.connect(trader).approve(await v3Yield.getAddress(), usd(50))).wait();
+  await (await v3Yield.connect(trader).depositAlm(vaultId, usd(50))).wait();
+  const escrowUnlock = BigInt((await ethers.provider.getBlock("latest")).timestamp + 300);
+  const escrowId = await v3Yield.connect(trader).createVestingEscrow.staticCall(await users[2].getAddress(), d.external.usdt, usd(5), escrowUnlock, escrowUnlock + 3600n);
+  await (await v3Yield.connect(trader).createVestingEscrow(await users[2].getAddress(), d.external.usdt, usd(5), escrowUnlock, escrowUnlock + 3600n)).wait();
+  const predictionClose = BigInt((await ethers.provider.getBlock("latest")).timestamp + 300);
+  const predictionId = await v3Yield.createPrediction.staticCall(predictionClose);
+  await (await v3Yield.createPrediction(predictionClose)).wait();
+  await (await usdt.connect(trader).approve(await v3Yield.getAddress(), usd(10))).wait();
+  await (await v3Yield.connect(trader).stakePrediction(predictionId, true, usd(10))).wait();
+  await advance(300); await (await v3Yield.settlePrediction(predictionId, 1)).wait();
+  await (await v3Yield.connect(trader).claimPrediction(predictionId)).wait();
+  await (await usdt.connect(trader).approve(await v3Yield.getAddress(), usd(10))).wait();
+  const auctionId = await v3Yield.connect(trader).createLiquidationAuction.staticCall(d.external.usdt, usd(10), E("0.005"), E("0.002"), 900);
+  await (await v3Yield.connect(trader).createLiquidationAuction(d.external.usdt, usd(10), E("0.005"), E("0.002"), 900)).wait();
+  await (await wbnb.connect(users[3]).approve(await v3Yield.getAddress(), E("0.01"))).wait();
+  await (await v3Yield.connect(users[3]).takeAuction(auctionId)).wait();
+  await advance(300); await (await v3Yield.connect(users[2]).releaseVesting(escrowId)).wait();
+
+  // WBNB-denominated V3 fees are already credited by each fee-producing module.
+  console.log("V3 singleton swaps:", v3SwapCount, "; flash loans: 1; perp opens: 1; TWAP slices: 3; ALM deposits: 1; predictions settled: 1; Dutch auctions filled: 1.");
 
   // Explicitly cross the $250 ecosystem threshold and $10k developer threshold.
   await (await users[0].sendTransaction({ to: d.treasury, value: E("0.5") })).wait();
