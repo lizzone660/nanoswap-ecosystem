@@ -110,6 +110,12 @@ async function main() {
     }
   }
 
+  const dashboardPublicDir = path.join(root, "apps/admin-dashboard/public");
+  fs.mkdirSync(dashboardPublicDir, { recursive: true });
+  const dashboardManifestPath = path.join(dashboardPublicDir, "deployedAddresses.json");
+  fs.writeFileSync(dashboardManifestPath, JSON.stringify({ ...d, curveAddresses: launched.map((item) => item.curve) }, null, 2) + "\n");
+  console.log("Wrote dashboard deployment manifest:", dashboardManifestPath);
+
   // Graduate each paid curve so its 25-bps fee and $50 migration fee are actually collected.
   let paidMigrationFees = 0n;
   for (const item of launched.filter((x) => !x.promo)) {
