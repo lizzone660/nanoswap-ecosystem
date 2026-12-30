@@ -555,7 +555,7 @@ async function main() {
       const swaps = await pair.queryFilter(pair.filters.Swap(), startBlock, "latest");
       for (const event of swaps) {
         if (event.args.input.toLowerCase() === wbnbAddress) { totalWbnbVolume += event.args.amountIn; v1FeesWbnb += event.args.fee; }
-        else totalWbnbVolume += event.args.amountOut;
+        else { totalWbnbVolume += event.args.amountOut; const netTokenIn = event.args.amountIn - event.args.fee; if (netTokenIn > 0n) v1FeesWbnb += event.args.fee * event.args.amountOut / netTokenIn; }
         wbnbPairSwapCount++;
       }
     }
@@ -600,11 +600,11 @@ async function main() {
   const publicBoostBps = baselinePublicWbnbVolume > 0n ? boostPublicWbnbVolume * 10000n / baselinePublicWbnbVolume : 0n;
   if (publicBoostBps < 2900n || publicBoostBps > 3100n) throw new Error("Measured public-token post-injection volume uplift outside 30% tolerance: " + publicBoostBps);
 
-  // Reconcile tax events against live token pair state and the actual treasury balance delta.
-  const publicDexTax = [0,1,2].map(() => ({ protocol: 0n, creator: 0n, gross: 0n, treasury: 0n, events: 0 }));
+  // Reconcile token taxes across both splitter paths: converted LedgerCredited receipts and token balances retained when the source pair is locked.
+  const publicDexTax = [0,1,2].map(() => ({ protocol: 0n, creator: 0n, gross: 0n, treasury: 0n, converted: 0n, retained: 0n, wbnbReceived: 0n, events: 0 }));
   const publicPairMeta = new Map(publicTokenPairs.map(x => [x.pair.toLowerCase(), x]));
   let publicTokenBurns = 0n; let publicTreasuryTaxTotal = 0n; let publicGrossTaxTotal = 0n;
-  let publicTaxEventCount = 0;
+  let publicTaxEventCount = 0; let publicTaxConvertedWbnb = 0n; let publicTaxRetainedTokens = 0n;
   const publicTaxByCohort = { oneDex: 0n, twoDex: 0n, threeDex: 0n };
   for (const item of launched) {
     const token = await at("NanoCurveToken", item.token);
@@ -612,6 +612,8 @@ async function main() {
     const activePairCount = Number(await token.activeDexPairCount());
     const primaryPair = (await token.primaryDexPair()).toLowerCase();
     const events = await token.queryFilter(token.filters.TradingTaxCollected(), startBlock, "latest");
+    const ledgerEvents = await treasury.queryFilter(treasury.filters.LedgerCredited(item.token, item.token), startBlock, "latest");
+    const ledgerByHash = new Map(ledgerEvents.map(x => [x.transactionHash, x]));
     let expectedTreasuryCredit = 0n;
     for (const event of events) {
       const pairMeta = publicPairMeta.get(event.args.pair.toLowerCase());
@@ -620,18 +622,32 @@ async function main() {
       const gross = protocol + creatorTax;
       const primaryFullTier = event.args.pair.toLowerCase() === primaryPair && (activePairCount === 1 || activePairCount >= 3);
       const treasuryShare = primaryFullTier ? gross : gross - gross / 2n;
+      const ledger = ledgerByHash.get(event.transactionHash);
+      const convertedAmount = ledger ? ledger.args.amount : 0n;
+      const convertedWbnb = ledger ? ledger.args.wbnbReceived : 0n;
+      if (convertedAmount > treasuryShare) throw new Error("Splitter converted more token tax than routed for token " + item.index);
+      const retainedAmount = treasuryShare - convertedAmount;
       const dex = pairMeta.dex;
       publicDexTax[dex].protocol += protocol; publicDexTax[dex].creator += creatorTax;
-      publicDexTax[dex].gross += gross; publicDexTax[dex].treasury += treasuryShare; publicDexTax[dex].events++;
-      expectedTreasuryCredit += treasuryShare; publicGrossTaxTotal += gross; publicTreasuryTaxTotal += treasuryShare; publicTaxEventCount++;
+      publicDexTax[dex].gross += gross; publicDexTax[dex].treasury += treasuryShare;
+      publicDexTax[dex].converted += convertedAmount; publicDexTax[dex].retained += retainedAmount;
+      publicDexTax[dex].wbnbReceived += convertedWbnb; publicDexTax[dex].events++;
+      expectedTreasuryCredit += treasuryShare; publicGrossTaxTotal += gross; publicTreasuryTaxTotal += treasuryShare;
+      publicTaxConvertedWbnb += convertedWbnb; publicTaxRetainedTokens += retainedAmount; publicTaxEventCount++;
     }
-    const actualTreasuryCredit = (await token.balanceOf(d.treasury)) - before.treasury;
-    if (actualTreasuryCredit !== expectedTreasuryCredit) throw new Error("Tax state/treasury balance mismatch for token " + item.index + " (mask=" + item.selectedDexMask + ", activePairs=" + activePairCount + ", primary=" + primaryPair + "): " + actualTreasuryCredit + " vs " + expectedTreasuryCredit);
+    const retainedBalanceDelta = (await token.balanceOf(d.treasury)) - before.treasury;
+    const convertedForToken = ledgerEvents.reduce((sum, x) => sum + x.args.amount, 0n);
+    const expectedRetainedForToken = expectedTreasuryCredit - convertedForToken;
+    if (retainedBalanceDelta !== expectedRetainedForToken) throw new Error("Splitter converted/retained tax mismatch for token " + item.index + ": retained=" + retainedBalanceDelta + " expected=" + expectedRetainedForToken + " converted=" + convertedForToken);
     const dexCount = item.selectedDexMask === 1 ? 1 : (item.selectedDexMask === 3 ? 2 : 3);
-    publicTaxByCohort[dexCount === 1 ? "oneDex" : (dexCount === 2 ? "twoDex" : "threeDex")] += actualTreasuryCredit;
+    publicTaxByCohort[dexCount === 1 ? "oneDex" : (dexCount === 2 ? "twoDex" : "threeDex")] += expectedTreasuryCredit;
     publicTokenBurns += (await token.balanceOf(dead)) - before.dead;
   }
-  canonicalNANOProtocolTax = (await nano.balanceOf(d.treasury)) - nanoTreasuryBeforeWave;
+  const nanoLedgerEvents = await treasury.queryFilter(treasury.filters.LedgerCredited(d.nano, d.nano), startBlock, "latest");
+  const nanoExternalTaxTokens = nanoLedgerEvents.reduce((sum, x) => sum + x.args.amount, 0n);
+  const nanoExternalTaxWbnb = nanoLedgerEvents.reduce((sum, x) => sum + x.args.wbnbReceived, 0n);
+  const nanoInternalTaxTokens = (await nano.balanceOf(d.treasury)) - nanoTreasuryBeforeWave;
+  canonicalNANOProtocolTax = nanoInternalTaxTokens + nanoExternalTaxTokens;
   const nanoVaultBurnEvents = await nano.queryFilter(nano.filters.VaultBurned(), startBlock, "latest");
   const nanoVaultBurned = nanoVaultBurnEvents.reduce((sum, event) => sum + event.args.amount, 0n);
   const nanoDeadAtClose = await nano.balanceOf(deadAddress);
@@ -673,7 +689,7 @@ async function main() {
   console.log("\n========== NANOSWAP 24-HOUR LOCAL SIMULATION ==========");
   console.log("Duration: 24 simulated hours; transaction signers: 20");
   console.log("Total WBNB-denominated V1 pair volume:", ethers.formatEther(totalWbnbVolume), "WBNB; swaps:", wbnbPairSwapCount);
-  console.log("V1 WBNB pair fees:", ethers.formatEther(v1FeesWbnb), "WBNB");
+  console.log("V1 total pair fees (WBNB-equivalent; includes token-input sells):", ethers.formatEther(v1FeesWbnb), "WBNB");
   console.log("Public launches:", (await launchpad.totalCreated()).toString(), "(50 promo / 150 paid)");
   console.log("All public curve fees (Bought receipt events):", ethers.formatEther(paidCurveFees), "BNB");
   console.log("All public migration fees (Graduated receipt events):", ethers.formatEther(paidMigrationFees), "BNB ($7,500 at local $2,000/BNB oracle)");
@@ -691,11 +707,11 @@ async function main() {
   console.log("V3 WBNB fee ledger total:", ethers.formatEther(v3FeeWbnb), "WBNB.");
   console.log("Launchpad sniper bot buys:", launchpadSniperBuys, "; DEX cohorts [1 / 2 / 3 DEX]:", cohortCounts.oneDex, "/", cohortCounts.twoDex, "/", cohortCounts.threeDex, "; graduated DEX pairs:", publicTokenPairs.length);
   console.log("Public-token taxed swap receipts: events", publicTaxEventCount, "; protocol tax", ethers.formatEther(publicTaxProtocol), "; creator tax", ethers.formatEther(publicTaxCreator), "; gross tax", ethers.formatEther(publicGrossTaxTotal), "tokens.");
-  console.log("Public-token tax routed to NanoTreasurySplitter: NanoSwap/internal", ethers.formatEther(publicTaxInternal), "; PancakeSwap + Biswap/external", ethers.formatEther(publicTaxExternal), "; total", ethers.formatEther(publicTaxActualTreasury), "tokens.");
+  console.log("Public-token tax routed to NanoTreasurySplitter: NanoSwap/internal", ethers.formatEther(publicTaxInternal), "; PancakeSwap + Biswap/external", ethers.formatEther(publicTaxExternal), "; total", ethers.formatEther(publicTaxActualTreasury), "tokens; converted WBNB", ethers.formatEther(publicTaxConvertedWbnb), "; retained token tax", ethers.formatEther(publicTaxRetainedTokens), ".");
   console.log("Public-token treasury tax by DEX [NanoSwap, PancakeSwap, Biswap]:", ...publicDexTax.map(x => ethers.formatEther(x.treasury)));
   console.log("Public-token treasury tax by cohort [1 DEX, 2 DEX, 3 DEX]:", ethers.formatEther(publicTaxByCohort.oneDex), ethers.formatEther(publicTaxByCohort.twoDex), ethers.formatEther(publicTaxByCohort.threeDex));
   console.log("Public tokens permanently sent to dead address during 24h:", ethers.formatEther(publicTokenBurns), "(graduation dust is excluded by pre-wave baseline).");
-  console.log("Canonical NANO 24h DEX tax routed to treasury:", ethers.formatEther(canonicalNANOProtocolTax), "NANO; pre-wave setup tax", ethers.formatEther(nanoTreasuryAfterTrades - nanoTreasuryBeforeTrades), "NANO; canonical taxed swap transactions:", waveNanoTxTotal, "in 24h window (", canonicalSwapTransactions, "pre-wave).");
+  console.log("Canonical NANO 24h DEX tax: internal NanoSwap retained", ethers.formatEther(nanoInternalTaxTokens), "NANO; external Pancake/Biswap converted", ethers.formatEther(nanoExternalTaxTokens), "NANO ->", ethers.formatEther(nanoExternalTaxWbnb), "WBNB; total routed", ethers.formatEther(canonicalNANOProtocolTax), "NANO.");
   console.log("NANO graduation dead-address burn:", ethers.formatEther(nanoGraduationDeadBurn), "NANO; 24h VaultBurned receipts:", nanoVaultBurnEvents.length, "/", ethers.formatEther(nanoVaultBurned), "NANO; 24h buyback/dead-address increase", ethers.formatEther(nanoDeadIncrease), "NANO; total 24h removed from circulation", ethers.formatEther(nanoTotalRemovedFromCirculation), "NANO.");
   console.log("NANO supply start / close:", ethers.formatEther(nanoSupplyAtStart), "/", ethers.formatEther(nanoSupplyAtClose), "; circulating close:", ethers.formatEther(nanoCirculatingAtClose), "NANO.");
   console.log("NANO price USD: curve start", ethers.formatUnits(nanoStartPriceUsdE18, 18), "; graduation", ethers.formatUnits(nanoGraduationPriceUsdE18, 18), "; 24h close", ethers.formatUnits(nanoClosePriceUsdE18, 18), "; start-to-close gain", ethers.formatUnits(nanoStartToCloseBps, 2), "% ; graduation-to-close", ethers.formatUnits(nanoGraduationToCloseBps, 2), "%. ");
