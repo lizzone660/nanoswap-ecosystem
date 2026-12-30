@@ -310,6 +310,7 @@ describe("NanoHeavyStressSmoke — balanced 100B supply and tri-DEX economics", 
     const router = await deploy("NanoDexRouter", await factory.getAddress(), await wbnb.getAddress());
     const splitter = await deploy("NanoTreasurySplitter", alice.address, await nano.getAddress(), await usdt.getAddress());
     await splitter.configureSettlement(await wbnb.getAddress(), await router.getAddress(), await feed.getAddress(), 100, 86400);
+    await splitter.configureBuckets(alice.address, bob.address, owner.address, treasury.address);
     await owner.sendTransaction({ to: await splitter.getAddress(), value: E("1") });
     expect(await wbnb.balanceOf(await splitter.getAddress())).eq(E("1"));
     expect(await splitter.devAccruedWbnb()).eq(E("0.5"));
