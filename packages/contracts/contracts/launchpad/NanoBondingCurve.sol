@@ -10,6 +10,7 @@ interface IPriceFeed {function latestRoundData() external view returns(uint80,in
 interface ICurveMigrationAdapter {function addLiquidityNative(address token,uint256 tokenAmount,address recipient) external payable returns(uint256,uint256,uint256);function pairForToken(address token) external view returns(address);function wbnb() external view returns(address);}
 interface ICurveTokenPairRegistrar {function registerDexPair(address pair,address wbnb) external;}
 interface IRegisteredDexPair { function token0() external view returns(address); function token1() external view returns(address); }
+interface INanoTreasuryFeeCredit { function creditERC20Fee(address asset,uint256 amount) external; }
 contract NanoCurveToken is ERC20 {
  using SafeERC20 for IERC20;
  address public immutable creator; address public immutable curve; address public immutable treasury;
@@ -54,7 +55,14 @@ contract NanoCurveToken is ERC20 {
   uint256 total=protocolTax+creatorTax;if(total==0)return;
   bool protocolOnly=activeDexPairCount>=3&&pair==primaryDexPair;
   uint256 creatorPart=protocolOnly?0:total/2;uint256 treasuryPart=total-creatorPart;
-  if(treasuryPart>0)super._update(from,treasury,treasuryPart);
+  if(treasuryPart>0){
+   super._update(from,treasury,treasuryPart);
+   // Best-effort accounting notification: tax transfers must never fail because
+   // an older or partially configured treasury does not expose the hook yet.
+   if(treasury.code.length>0) {
+    try INanoTreasuryFeeCredit(treasury).creditERC20Fee(address(this),treasuryPart) {} catch {}
+   }
+  }
   if(creatorPart>0)super._update(from,creator,creatorPart);
   emit TradingTaxCollected(pair,from==pair?to:from,protocolTax,creatorTax,treasury,creatorPart>0?creator:address(0));
  }
@@ -64,7 +72,9 @@ contract NanoCurveToken is ERC20 {
   bool curveTrade=((from==curve&&to!=address(0))||(to==curve&&from!=address(0)))&&from!=address(0)&&to!=address(0);
   uint256 protocolTax;uint256 creatorTax;
   if(dexTrade) {
-   protocolTax=Math.mulDiv(value,protocolTaxBps,10_000);
+   // Treasury-originated conversion swaps must not recursively tax their own
+   // protocol-fee inventory when the splitter sells it for WBNB.
+   if(from!=treasury) protocolTax=Math.mulDiv(value,protocolTaxBps,10_000);
    uint16 dexCreatorBps=from==pair?buyTaxBps:sellTaxBps;
    if(!taxExempt[from]&&!taxExempt[to]&&dexCreatorBps>0)creatorTax=Math.mulDiv(value,dexCreatorBps,10_000);
   } else if(curveTrade) {

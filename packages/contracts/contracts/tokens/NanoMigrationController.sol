@@ -90,11 +90,10 @@ contract NanoMigrationController is Ownable, ReentrancyGuard {
     using SafeERC20 for IERC20;
 
     uint256 public constant BPS = 10_000;
-    uint256 public constant TARGET_USD = 66_000 ether;
-    uint256 public constant PROJECT_MANAGEMENT_USD = 15_000 ether;
-    uint256 public constant LIQUIDITY_GRADUATION_USD = 51_000 ether;
-    uint256 public constant VENUE_BNB_USD = 17_000 ether;
-    uint256 public constant VENUE_NANO_USD = 17_000 ether;
+    uint256 public constant TARGET_USD = 136_000 ether;
+    uint256 public constant PROJECT_MANAGEMENT_USD = 35_000 ether;
+    uint256 public constant LIQUIDITY_GRADUATION_USD = 101_000 ether;
+    uint256 public constant VENUE_COUNT = 3;
     uint256 public constant BURN_RESERVE = 92_000_000_000 ether;
     uint256 public constant LIQUIDITY_RESERVE = 1_500_000_000 ether;
     uint256 public constant STABILIZATION_RESERVE = 1_000_000_000 ether;
@@ -259,33 +258,46 @@ contract NanoMigrationController is Ownable, ReentrancyGuard {
         emit Sold(msg.sender, received, bnbOut, fee);
     }
 
+    /// @dev Canonical $NANO graduation: $35k BNB to the immutable admin wallet and
+    ///      $101k BNB paired at the final virtual-reserve curve price across all three DEXs.
     function _graduate() private {
         require(!graduated, "GRADUATED");
-        // One validated Chainlink snapshot is used for all six liquidity quantities.
         uint256 bnbUsdE18 = _bnbUsdE18();
-        uint256 bnbPerVenue = Math.mulDiv(VENUE_BNB_USD, 1 ether, bnbUsdE18);
-        uint256 nanoPriceUsdE18 = Math.mulDiv(virtualBnbReserve, bnbUsdE18, virtualNanoReserve);
-        require(nanoPriceUsdE18 > 0, "NANO_PRICE_ZERO");
-        uint256 nanoPerVenue = Math.mulDiv(VENUE_NANO_USD, 1 ether, nanoPriceUsdE18);
-        uint256 liquidityBnb = bnbPerVenue * 3;
-        uint256 graduationTarget = targetBnbWei();
-        require(reserveWei >= graduationTarget && graduationTarget >= liquidityBnb, "BNB_RESERVE_SHORT");
-        // Allocate the exact rounding remainder to the project fund so the two destinations sum to the target.
-        uint256 projectFundBnb = graduationTarget - liquidityBnb;
-        require(address(this).balance >= graduationTarget, "GRADUATION_BALANCE_SHORT");
-        require(nanoPerVenue * 3 <= INanoMarketReserveVault(marketReserveVault).liquidityRemaining(), "NANO_RESERVE_SHORT");
+        uint256 graduationTarget = Math.mulDiv(TARGET_USD, 1 ether, bnbUsdE18);
+        uint256 developerBnb = Math.mulDiv(PROJECT_MANAGEMENT_USD, 1 ether, bnbUsdE18);
+        uint256 liquidityBnb = graduationTarget - developerBnb;
+        uint256 finalCurveBnb = virtualBnbReserve;
+        uint256 remainingCurveTokens = virtualNanoReserve;
+        require(finalCurveBnb > 0 && remainingCurveTokens > 0, "CURVE_RESERVE_EMPTY");
+        uint256 tokensForLp = Math.mulDiv(liquidityBnb, remainingCurveTokens, finalCurveBnb);
+        uint256 nanoPriceUsdE18 = Math.mulDiv(finalCurveBnb, bnbUsdE18, remainingCurveTokens);
+        uint256 liquidityRemaining = INanoMarketReserveVault(marketReserveVault).liquidityRemaining();
+        require(nanoPriceUsdE18 > 0 && tokensForLp > 0, "NANO_PRICE_ZERO");
+        require(reserveWei >= graduationTarget && address(this).balance >= graduationTarget, "BNB_RESERVE_SHORT");
+        require(tokensForLp <= remainingCurveTokens && tokensForLp <= liquidityRemaining, "NANO_RESERVE_SHORT");
 
         graduated = true;
-        INanoMarketReserveVault(marketReserveVault).releaseLiquidity(address(this), nanoPerVenue * 3);
-        for (uint256 i; i < 3; ++i) {
-            IERC20(nano).forceApprove(adapters[i], nanoPerVenue);
-            INanoMigrationAdapter(adapters[i]).addLiquidityNative{value: bnbPerVenue}(nano, nanoPerVenue, DEAD);
+        INanoMarketReserveVault(marketReserveVault).releaseLiquidity(address(this), tokensForLp);
+        uint256 tokenPerVenue = tokensForLp / VENUE_COUNT;
+        uint256 bnbPerVenue = liquidityBnb / VENUE_COUNT;
+        for (uint256 i; i < VENUE_COUNT; ++i) {
+            uint256 tokenAmount = i + 1 == VENUE_COUNT ? tokensForLp - tokenPerVenue * 2 : tokenPerVenue;
+            uint256 bnbAmount = i + 1 == VENUE_COUNT ? liquidityBnb - bnbPerVenue * 2 : bnbPerVenue;
+            IERC20(nano).forceApprove(adapters[i], tokenAmount);
+            INanoMigrationAdapter(adapters[i]).addLiquidityNative{value: bnbAmount}(nano, tokenAmount, DEAD);
             IERC20(nano).forceApprove(adapters[i], 0);
         }
+
+        // Any liquidity-bucket NANO not required to preserve the exact curve price is permanently burned.
+        uint256 excessReserveTokens = liquidityRemaining - tokensForLp;
+        if (excessReserveTokens > 0) {
+            INanoMarketReserveVault(marketReserveVault).releaseLiquidity(DEAD, excessReserveTokens);
+        }
+
         reserveWei -= graduationTarget;
-        (bool projectFundPaid,) = payable(projectManagementWallet).call{value: projectFundBnb}("");
+        (bool projectFundPaid,) = payable(developerWallet).call{value: developerBnb}("");
         require(projectFundPaid, "PROJECT_FUND_PAYOUT");
-        emit ProjectManagementFunded(projectManagementWallet, projectFundBnb, PROJECT_MANAGEMENT_USD);
+        emit ProjectManagementFunded(developerWallet, developerBnb, PROJECT_MANAGEMENT_USD);
         marketReserve = INanoMarketReserveVault(marketReserveVault).stabilizationRemaining();
         INanoMigrationToken(nano).enablePostMigration();
         referencePrice = _spotPriceBnbPerNano();
@@ -294,7 +306,7 @@ contract NanoMigrationController is Ownable, ReentrancyGuard {
         twapStartAt = block.timestamp;
         lastObservationAt = block.timestamp;
         lastObservedPrice = referencePrice;
-        emit Graduated(bnbPerVenue, nanoPerVenue, nanoPriceUsdE18);
+        emit Graduated(bnbPerVenue, tokenPerVenue, nanoPriceUsdE18);
     }
 
     function recordTwapObservation() external {

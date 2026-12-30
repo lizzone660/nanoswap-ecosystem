@@ -1,66 +1,192 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.20;
+
 import "@openzeppelin/contracts/access/Ownable.sol";
 import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
-interface INanoLiquidityAdapter { function addLiquidityFromTreasury(address asset,uint256 amount,address recipient) external returns(uint256 usedAsset,uint256 usedNano); }
-interface INanoTreasuryRouter { function getAmountsOut(uint256 amountIn,address[] calldata path) external view returns(uint256[] memory amounts); function swapExactETHForTokens(uint256 amountOutMin,address[] calldata path,address to,uint256 deadline) external payable returns(uint256[] memory amounts); }
-contract NanoTreasurySplitter is Ownable,ReentrancyGuard{
- using SafeERC20 for IERC20;address public adminProfitWallet;address public immutable nanoToken;address public immutable usdt;address public wrappedNative;INanoTreasuryRouter public valuationRouter;address public nanoAdapter;address public pancakeAdapter;address public biswapAdapter;address public nanoMMVault;
- uint256 public thresholdUsdt=25e18;uint256 public slippageBps=100;uint256 public constant BPS=10_000;uint256 public constant ADMIN_BPS=5_000;uint256 public constant NANOSWAP_LP_BPS=1_250;uint256 public constant PANCAKESWAP_LP_BPS=1_250;uint256 public constant BISWAP_LP_BPS=1_250;uint256 public constant MMVAULT_BPS=1_250;address public constant DEAD=0x000000000000000000000000000000000000dEaD;
- event FeeNotified(address indexed source,address indexed asset,uint256 amount);event ThresholdSet(uint256 value);event ValuationConfigSet(address indexed router,address indexed wrappedNative,uint256 slippageBps);event MMVaultSet(address indexed vault);event Distributed(uint256 bnbIn,uint256 usdtFromBnb,uint256 usdtTotal,uint256 adminAmount,uint256 nanoAmount,uint256 pancakeAmount,uint256 biswapAmount,uint256 mmVaultAmount);
- constructor(address admin,address nano,address stable) Ownable(msg.sender){require(admin!=address(0)&&nano!=address(0)&&stable!=address(0),"ARGS");adminProfitWallet=admin;nanoToken=nano;usdt=stable;}
- function configureValuation(address router,address wbnb,uint256 slippage) external onlyOwner{require(router.code.length>0&&wbnb!=address(0)&&slippage<=1000,"ARGS");valuationRouter=INanoTreasuryRouter(router);wrappedNative=wbnb;slippageBps=slippage;emit ValuationConfigSet(router,wbnb,slippage);}
- function configureAdapters(address nd,address pc,address bs) external onlyOwner{require(nd.code.length>0&&pc.code.length>0&&bs.code.length>0,"ADAPTER");nanoAdapter=nd;pancakeAdapter=pc;biswapAdapter=bs;}
- function setMMVault(address vault) external onlyOwner{require(vault.code.length>0,"VAULT");nanoMMVault=vault;emit MMVaultSet(vault);}
- function setAdminProfitWallet(address wallet) external onlyOwner{require(wallet!=address(0),"WALLET");adminProfitWallet=wallet;}
- function setThreshold(uint256 value) external onlyOwner{require(value>=25e18&&value<=50e18,"RANGE");thresholdUsdt=value;emit ThresholdSet(value);}
- function notifyFee(address asset,uint256 amount) external{require(msg.sender.code.length>0&&asset!=address(0)&&amount>0,"FEE");emit FeeNotified(msg.sender,asset,amount);}
- function bnbValueUsdt() public view returns(uint256){uint256 bnb=address(this).balance;if(bnb==0)return 0;require(address(valuationRouter)!=address(0)&&wrappedNative!=address(0),"VALUATION");address[] memory p=new address[](2);p[0]=wrappedNative;p[1]=usdt;uint256[] memory q=valuationRouter.getAmountsOut(bnb,p);require(q.length==2,"QUOTE");return q[1];}
- function treasuryValueUsdt() public view returns(uint256){return IERC20(usdt).balanceOf(address(this))+bnbValueUsdt();}
- function distributeTreasury() external nonReentrant{
-  uint256 bnb=address(this).balance;
-  uint256 quoted=bnbValueUsdt();
-  uint256 stableBefore=IERC20(usdt).balanceOf(address(this));
-  require(stableBefore+quoted>=thresholdUsdt,"THRESHOLD");
-  require(nanoAdapter!=address(0)&&pancakeAdapter!=address(0)&&biswapAdapter!=address(0)&&nanoMMVault!=address(0),"CONFIG");
-  uint256 received;
-  if(bnb>0){
-   require(address(this).balance==bnb,"BNB_BALANCE_CHANGED");
-   address[] memory p=new address[](2);p[0]=wrappedNative;p[1]=usdt;
-   uint256 minOut=quoted*(BPS-slippageBps)/BPS;
-   valuationRouter.swapExactETHForTokens{value:bnb}(minOut,p,address(this),block.timestamp);
-   require(address(this).balance==0,"BNB_NOT_SPENT");
-   uint256 stableAfterSwap=IERC20(usdt).balanceOf(address(this));
-   require(stableAfterSwap>=stableBefore+minOut,"SWAP_BALANCE");
-   received=stableAfterSwap-stableBefore;
-  }
-  uint256 total=IERC20(usdt).balanceOf(address(this));
-  require(total>=thresholdUsdt,"POST_SWAP_THRESHOLD");
-  uint256 adminAmount=total*ADMIN_BPS/BPS;
-  uint256 nanoAmount=total*NANOSWAP_LP_BPS/BPS;
-  uint256 pancakeAmount=total*PANCAKESWAP_LP_BPS/BPS;
-  uint256 biswapAmount=total*BISWAP_LP_BPS/BPS;
-  uint256 mmAmount=total*MMVAULT_BPS/BPS;
-  uint256 allocated=adminAmount+nanoAmount+pancakeAmount+biswapAmount+mmAmount;
-  adminAmount+=total-allocated; // deterministic rounding dust stays with the admin allocation.
-  IERC20(usdt).safeTransfer(adminProfitWallet,adminAmount);
-  IERC20(usdt).safeTransfer(nanoMMVault,mmAmount);
-  _add(nanoAdapter,nanoAmount);
-  _add(pancakeAdapter,pancakeAmount);
-  _add(biswapAdapter,biswapAmount);
-  require(IERC20(usdt).balanceOf(address(this))==0,"TREASURY_DUST");
-  emit Distributed(bnb,received,total,adminAmount,nanoAmount,pancakeAmount,biswapAmount,mmAmount);
- }
- function _add(address adapter,uint256 amount) private{
-  if(amount==0)return;
-  uint256 beforeBalance=IERC20(usdt).balanceOf(address(this));
-  IERC20(usdt).forceApprove(adapter,amount);
-  (uint256 usedAsset,uint256 usedNano)=INanoLiquidityAdapter(adapter).addLiquidityFromTreasury(usdt,amount,DEAD);
-  uint256 afterBalance=IERC20(usdt).balanceOf(address(this));
-  require(usedAsset<=amount&&usedNano>0&&beforeBalance-afterBalance==usedAsset,"LP_BALANCE_MISMATCH");
-  IERC20(usdt).forceApprove(adapter,0);
- }
- receive() external payable{}
+
+interface INanoTreasuryWBNB { function deposit() external payable; }
+interface INanoTreasuryOracle {
+    function latestRoundData() external view returns (uint80,int256,uint256,uint256,uint80);
+    function decimals() external view returns (uint8);
+}
+interface INanoTreasuryRouter {
+    function getAmountsOut(uint256 amountIn,address[] calldata path) external view returns (uint256[] memory);
+    function swapExactTokensForTokens(uint256 amountIn,uint256 amountOutMin,address[] calldata path,address to,uint256 deadline) external returns (uint256);
+}
+
+contract NanoTreasurySplitter is Ownable, ReentrancyGuard {
+    using SafeERC20 for IERC20;
+
+    uint256 public constant BPS = 10_000;
+    uint256 public constant DEV_THRESHOLD_USD_E8 = 10_000 * 1e8;
+    uint256 public constant ECOSYSTEM_THRESHOLD_USD_E8 = 250 * 1e8;
+    uint256 public constant MAX_ORACLE_AGE = 1 days;
+
+    address public adminProfitWallet;
+    address public immutable nanoToken;
+    address public immutable usdt;
+    address public wbnb;
+    address public router;
+    address public bnbUsdFeed;
+    uint16 public slippageBps = 100;
+    uint256 public maxOracleAge = MAX_ORACLE_AGE;
+
+    address public nanoMMVault;
+    address public liquidityBuybackReserve;
+    address public asiaRebateHub;
+    address public keeperGasReserve;
+
+    uint256 public devAccruedWbnb;
+    uint256 public ecosystemAccruedWbnb;
+    uint256 public devAccruedUsdE8;
+    uint256 public ecosystemAccruedUsdE8;
+
+    event LedgerCredited(address indexed source,address indexed asset,uint256 amount,uint256 wbnbReceived,uint256 devShare,uint256 ecosystemShare);
+    event DevPaid(address indexed recipient,uint256 wbnbAmount,uint256 usdE8,bool automatic);
+    event EcosystemSwept(uint256 totalWbnb,uint256[4] allocations);
+    event SettlementConfig(address indexed wbnb,address indexed router,address indexed feed,uint16 slippageBps);
+    event BucketsConfigured(address mmVault,address liquidityReserve,address asiaHub,address keeperReserve);
+
+    constructor(address admin,address nano,address stable) Ownable(msg.sender) {
+        require(admin != address(0) && nano != address(0) && stable != address(0),"ARGS");
+        adminProfitWallet = admin;
+        nanoToken = nano;
+        usdt = stable;
+    }
+
+    function configureSettlement(address wrapped,address dexRouter,address priceFeed,uint16 slippage,uint256 oracleAge) external onlyOwner {
+        require(wrapped.code.length > 0 && dexRouter.code.length > 0 && priceFeed.code.length > 0,"CONFIG");
+        require(slippage <= 1_000 && oracleAge > 0 && oracleAge <= 7 days,"PARAMS");
+        wbnb = wrapped; router = dexRouter; bnbUsdFeed = priceFeed;
+        slippageBps = slippage; maxOracleAge = oracleAge;
+        emit SettlementConfig(wrapped,dexRouter,priceFeed,slippage);
+    }
+
+    function configureBuckets(address mm,address liquidity,address asia,address keeper) external onlyOwner {
+        require(mm != address(0) && liquidity != address(0) && asia != address(0) && keeper != address(0),"BUCKET");
+        require(mm != liquidity && mm != asia && mm != keeper && liquidity != asia && liquidity != keeper && asia != keeper,"DUPLICATE");
+        nanoMMVault=mm; liquidityBuybackReserve=liquidity; asiaRebateHub=asia; keeperGasReserve=keeper;
+        emit BucketsConfigured(mm,liquidity,asia,keeper);
+    }
+
+    function setAdminProfitWallet(address wallet) external onlyOwner {
+        require(wallet != address(0),"WALLET"); adminProfitWallet=wallet;
+    }
+
+    function creditERC20Fee(address asset,uint256 amount) external nonReentrant {
+        require(msg.sender == asset && asset.code.length > 0 && amount > 0,"TOKEN_ONLY");
+        require(asset != wbnb,"USE_WBNB_CREDIT");
+        uint256 beforeWbnb = IERC20(wbnb).balanceOf(address(this));
+        _swapIntoWbnb(asset,amount);
+        uint256 received = IERC20(wbnb).balanceOf(address(this))-beforeWbnb;
+        _creditWbnb(msg.sender,asset,amount,received);
+    }
+
+    function notifyFee(address asset,uint256 amount) external nonReentrant {
+        require(msg.sender.code.length > 0 && amount > 0,"FEE");
+        require(asset == wbnb && IERC20(wbnb).balanceOf(address(this)) >= amount,"WBNB_ONLY");
+        _creditWbnb(msg.sender,asset,amount,amount);
+    }
+
+    receive() external payable nonReentrant {
+        require(wbnb != address(0),"NOT_CONFIGURED");
+        INanoTreasuryWBNB(wbnb).deposit{value:msg.value}();
+        _creditWbnb(msg.sender,address(0),msg.value,msg.value);
+    }
+
+    function _swapIntoWbnb(address asset,uint256 amount) private {
+        require(wbnb != address(0) && router != address(0),"NOT_CONFIGURED");
+        address[] memory path = new address[](2); path[0]=asset; path[1]=wbnb;
+        uint256[] memory quote = INanoTreasuryRouter(router).getAmountsOut(amount,path);
+        require(quote.length == 2 && quote[1] > 0,"NO_QUOTE");
+        uint256 minOut = quote[1] * (BPS-slippageBps) / BPS;
+        IERC20(asset).forceApprove(router,amount);
+        INanoTreasuryRouter(router).swapExactTokensForTokens(amount,minOut,path,address(this),block.timestamp);
+        IERC20(asset).forceApprove(router,0);
+    }
+
+    function _creditWbnb(address source,address asset,uint256 amount,uint256 received) private {
+        require(received > 0,"ZERO_WBNB");
+        uint256 dev = received/2;
+        uint256 eco = received-dev;
+        devAccruedWbnb += dev;
+        ecosystemAccruedWbnb += eco;
+        (uint256 price,) = _bnbUsdE8();
+        devAccruedUsdE8 = _valueUsdE8(devAccruedWbnb,price);
+        ecosystemAccruedUsdE8 = _valueUsdE8(ecosystemAccruedWbnb,price);
+        emit LedgerCredited(source,asset,amount,received,dev,eco);
+        _settleThresholds();
+    }
+
+    function _bnbUsdE8() private view returns (uint256 priceE8,bool oracleUsed) {
+        if (bnbUsdFeed != address(0)) {
+            try INanoTreasuryOracle(bnbUsdFeed).latestRoundData() returns (uint80 roundId,int256 answer,uint256 startedAt,uint256 updatedAt,uint80 answeredInRound) {
+                if (answer > 0 && updatedAt > 0 && updatedAt <= block.timestamp &&
+                    block.timestamp-updatedAt <= maxOracleAge && answeredInRound >= roundId) {
+                    uint8 d = INanoTreasuryOracle(bnbUsdFeed).decimals();
+                    if (d <= 18) {
+                        priceE8 = d == 8 ? uint256(answer) : (d < 8 ? uint256(answer)*(10**(8-d)) : uint256(answer)/(10**(d-8)));
+                        if (priceE8 > 0) return (priceE8,true);
+                    }
+                }
+            } catch {}
+        }
+        require(router != address(0) && wbnb != address(0),"NO_PRICE_SOURCE");
+        address[] memory path = new address[](2); path[0]=wbnb; path[1]=usdt;
+        uint256[] memory q = INanoTreasuryRouter(router).getAmountsOut(1 ether,path);
+        require(q.length == 2 && q[1] > 0,"NO_FALLBACK_QUOTE");
+        uint8 stableDecimals = IERC20Metadata(usdt).decimals();
+        require(stableDecimals <= 18,"STABLE_DECIMALS");
+        priceE8 = stableDecimals == 8 ? q[1] : (stableDecimals < 8 ? q[1]*(10**(8-stableDecimals)) : q[1]/(10**(stableDecimals-8)));
+        require(priceE8 > 0,"ZERO_PRICE");
+        return (priceE8,false);
+    }
+
+    function _valueUsdE8(uint256 amountWbnb,uint256 priceE8) private pure returns(uint256) {
+        return amountWbnb * priceE8 / 1 ether;
+    }
+
+    function _settleThresholds() private {
+        if (devAccruedUsdE8 >= DEV_THRESHOLD_USD_E8 && devAccruedWbnb > 0) _payDev(true);
+        if (ecosystemAccruedUsdE8 >= ECOSYSTEM_THRESHOLD_USD_E8 && ecosystemAccruedWbnb > 0) _sweepEcosystem();
+    }
+
+    function checkAndSweep() external nonReentrant {
+        (uint256 price,) = _bnbUsdE8();
+        devAccruedUsdE8 = _valueUsdE8(devAccruedWbnb,price);
+        ecosystemAccruedUsdE8 = _valueUsdE8(ecosystemAccruedWbnb,price);
+        _settleThresholds();
+    }
+
+    function claimDevRevenue() external nonReentrant {
+        require(msg.sender == adminProfitWallet,"ADMIN_ONLY");
+        _payDev(false);
+    }
+
+    function _payDev(bool automatic) private {
+        uint256 amount = devAccruedWbnb;
+        uint256 usdValue = devAccruedUsdE8;
+        require(amount > 0,"NO_DEV_REVENUE");
+        devAccruedWbnb=0; devAccruedUsdE8=0;
+        IERC20(wbnb).safeTransfer(adminProfitWallet,amount);
+        emit DevPaid(adminProfitWallet,amount,usdValue,automatic);
+    }
+
+    function _sweepEcosystem() private {
+        uint256 amount=ecosystemAccruedWbnb;
+        require(amount > 0,"NO_ECOSYSTEM_REVENUE");
+        require(nanoMMVault != address(0) && liquidityBuybackReserve != address(0) &&
+            asiaRebateHub != address(0) && keeperGasReserve != address(0),"BUCKETS_NOT_CONFIGURED");
+        ecosystemAccruedWbnb=0; ecosystemAccruedUsdE8=0;
+        uint256 share=amount/4;
+        uint256[4] memory allocations=[share,share,share,amount-share*3];
+        IERC20(wbnb).safeTransfer(nanoMMVault,allocations[0]);
+        IERC20(wbnb).safeTransfer(liquidityBuybackReserve,allocations[1]);
+        IERC20(wbnb).safeTransfer(asiaRebateHub,allocations[2]);
+        IERC20(wbnb).safeTransfer(keeperGasReserve,allocations[3]);
+        emit EcosystemSwept(amount,allocations);
+    }
 }
