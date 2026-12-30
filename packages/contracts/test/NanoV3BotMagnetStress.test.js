@@ -75,6 +75,38 @@ describe("NanoSwap V3 bot-magnet engine", function () {
     expect(await wbnb.balanceOf(trader.address)).to.be.gt(before);
   });
 
+  it("authorizes hedge adapters to open, oracle-mark close and adjust delta-neutral positions",async function(){
+    const {owner,trader,wbnb,treasury,deploy}=await fixture();
+    const d=await deploy("NanoV3DerivativesAndIntents",wbnb.target,treasury.target,owner.address);
+    await d.setOraclePriceWbnb(ethers.parseEther("600"));
+    await d.setAuthorizedHedgeAdapter(trader.address,true);
+    await wbnb.approve(d.target,ethers.parseEther("1"));
+    await d.depositMargin(1,ethers.parseEther("0.5"));
+    const tx=await d.connect(trader).openHedge(owner.address,1,ethers.parseEther("0.2"),2,true);
+    const receipt=await tx.wait();
+    const event=receipt.logs.map(x=>{try{return d.interface.parseLog(x)}catch{return null}}).find(x=>x&&x.name==="PositionOpened");
+    const key=event.args.key;
+    await d.setOraclePriceWbnb(ethers.parseEther("660"));
+    expect(await d.connect(trader).closeHedge.staticCall(key)).to.equal(ethers.parseEther("0.02"));
+    await d.connect(trader).closeHedge(key);
+    const key2=await d.connect(trader).openHedge.staticCall(owner.address,1,ethers.parseEther("0.2"),2,true);
+    await d.connect(trader).openHedge(owner.address,1,ethers.parseEther("0.2"),2,true);
+    await d.setOraclePriceWbnb(ethers.parseEther("630"));
+    const key3=await d.connect(trader).adjustHedge.staticCall(key2,ethers.parseEther("0.3"),3,false);
+    await d.connect(trader).adjustHedge(key2,ethers.parseEther("0.3"),3,false);
+    expect((await d.positions(key3)).open).to.equal(true);
+    await d.setAuthorizedHedgeAdapter(trader.address,false);
+    await expect(d.connect(trader).closeHedge(key3)).to.be.revertedWith("HEDGE_ADAPTER");
+  });
+  it("restricts receipt-token mint and burn to its minter",async function(){
+    const {trader,owner,deploy}=await fixture();
+    const token=await deploy("NanoV3ReceiptToken","Nano Principal","nPT",owner.address);
+    await token.mint(trader.address,ethers.parseEther("10"));
+    expect(await token.balanceOf(trader.address)).to.equal(ethers.parseEther("10"));
+    await expect(token.connect(trader).mint(trader.address,1)).to.be.revertedWithCustomError(token,"OnlyMinter");
+    await token.burn(trader.address,ethers.parseEther("4"));
+    expect(await token.balanceOf(trader.address)).to.equal(ethers.parseEther("6"));
+  });
   it("settles a covered call with oracle-gated exercise and WBNB protocol fee capture",async function(){
     const {owner,trader,wbnb,usdt,treasury,deploy}=await fixture();
     const derivatives=await deploy("NanoV3DerivativesAndIntents",wbnb.target,treasury.target,owner.address);

@@ -21,7 +21,7 @@ contract NanoV3DerivativesAndIntents is Ownable,ReentrancyGuard {
  address public immutable oracleSigner;
  uint256 public nextOrderId=1;
  struct Intent { address owner; address tokenIn; address tokenOut; uint128 amountIn; uint128 minOut; uint64 deadline; uint64 nonce; bool filled; }
- struct Position { address trader; uint32 subId; uint128 collateral; uint128 notional; uint8 leverage; bool isLong; bool open; }
+ struct Position { address trader; uint32 subId; uint128 collateral; uint128 notional; uint8 leverage; bool isLong; bool open; uint128 entryPriceWbnb; }
  struct WhaleOrder { address owner; address token; address recipient; uint128 remainingAmount; uint128 slice; uint64 interval; uint64 nextAt; uint32 remaining; bool active; }
  struct OptionSeries { address writer; address buyer; address asset; uint128 amount; uint128 strikeWbnb; uint128 premiumWbnb; uint64 expiry; bool isCall; bool purchased; bool settled; }
  mapping(bytes32=>bool) public usedIntent;
@@ -31,6 +31,9 @@ contract NanoV3DerivativesAndIntents is Ownable,ReentrancyGuard {
  bytes32 private immutable DOMAIN_SEPARATOR;
 
  mapping(bytes32=>Position) public positions;
+ mapping(address=>bool) public authorizedHedgeAdapters;
+ uint256 public oraclePriceWbnb;
+ uint256 public nextHedgeNonce=1;
  mapping(bytes32=>uint256) public subAccountMargin;
  mapping(uint256=>WhaleOrder) public whaleOrders;
  mapping(address=>uint256) public optionCollateral;
@@ -78,21 +81,55 @@ contract NanoV3DerivativesAndIntents is Ownable,ReentrancyGuard {
   bytes32 key=accountKey(msg.sender,subId);require(amount>0&&subAccountMargin[key]>=amount,"MARGIN");
   subAccountMargin[key]-=amount;IERC20(wbnb).safeTransfer(msg.sender,amount);
  }
+ function setAuthorizedHedgeAdapter(address adapter,bool allowed) external onlyOwner { require(adapter!=address(0),"ADAPTER"); authorizedHedgeAdapters[adapter]=allowed; }
+ function setOraclePriceWbnb(uint256 priceWbnb) external { require(msg.sender==oracleSigner&&priceWbnb>0,"ORACLE_ONLY"); oraclePriceWbnb=priceWbnb; }
  function openPerp(uint32 subId,uint128 notional,uint8 leverage,bool isLong) external nonReentrant returns(bytes32 key){
   require(leverage>0&&leverage<=MAX_LEVERAGE&&notional>0,"RISK");key=accountKey(msg.sender,subId);
   uint256 required=(uint256(notional)+leverage-1)/leverage;require(subAccountMargin[key]>=required,"MARGIN");
   bytes32 posKey=keccak256(abi.encode(key,block.number,notional));require(!positions[posKey].open,"EXISTS");
   uint256 fee=uint256(notional)*PERP_FEE_UNITS/100_000;require(subAccountMargin[key]>=required+fee,"FEE");
   subAccountMargin[key]-=required+fee;IERC20(wbnb).safeTransfer(treasury,fee);INanoV3FeeSink(treasury).notifyFee(wbnb,fee);
-  positions[posKey]=Position(msg.sender,subId,uint128(required),notional,leverage,isLong,true);emit PositionOpened(posKey,msg.sender,leverage,isLong,required,notional,fee);
+  positions[posKey]=Position(msg.sender,subId,uint128(required),notional,leverage,isLong,true,0);emit PositionOpened(posKey,msg.sender,leverage,isLong,required,notional,fee);
  }
  function closePerp(bytes32 key,int128 pnl) external nonReentrant {
-  Position storage p=positions[key];require(msg.sender==oracleSigner&&p.open,"ORACLE_ONLY");p.open=false;
+  require(msg.sender==oracleSigner,"ORACLE_ONLY"); _closePosition(key,pnl);
+ }
+ function _closePosition(bytes32 key,int128 pnl) internal {
+  Position storage p=positions[key]; require(p.open,"POSITION"); p.open=false;
   uint256 payout=uint256(p.collateral);
   if(pnl<0){uint256 loss=uint256(uint128(-pnl));payout=loss>=payout?0:payout-loss;}else payout+=uint256(uint128(pnl));
   require(IERC20(wbnb).balanceOf(address(this))>=payout,"INSUFFICIENT_MARGIN_POOL");
-  subAccountMargin[accountKey(p.trader,p.subId)]+=payout;
-  emit PositionClosed(key,p.trader,payout,pnl);
+  subAccountMargin[accountKey(p.trader,p.subId)]+=payout; emit PositionClosed(key,p.trader,payout,pnl);
+ }
+ function _openHedge(address account,uint32 subId,uint128 notional,uint8 leverage,bool isLong) internal returns(bytes32 key) {
+  require(account!=address(0)&&oraclePriceWbnb>0&&leverage>0&&leverage<=MAX_LEVERAGE&&notional>0,"HEDGE_RISK");
+  bytes32 marginKey=accountKey(account,subId); uint256 required=(uint256(notional)+leverage-1)/leverage;
+  require(subAccountMargin[marginKey]>=required,"MARGIN");
+  uint256 fee=uint256(notional)*PERP_FEE_UNITS/100_000; require(subAccountMargin[marginKey]>=required+fee,"FEE");
+  subAccountMargin[marginKey]-=required+fee;
+  if(fee>0){IERC20(wbnb).safeTransfer(treasury,fee);INanoV3FeeSink(treasury).notifyFee(wbnb,fee);}
+  key=keccak256(abi.encode(address(this),account,subId,block.chainid,nextHedgeNonce++));
+  positions[key]=Position(account,subId,uint128(required),notional,leverage,isLong,true,uint128(oraclePriceWbnb));
+  emit PositionOpened(key,account,leverage,isLong,required,notional,fee);
+ }
+ function openHedge(address account,uint32 subId,uint128 notional,uint8 leverage,bool isLong) external nonReentrant returns(bytes32 key) {
+  require(authorizedHedgeAdapters[msg.sender],"HEDGE_ADAPTER"); key=_openHedge(account,subId,notional,leverage,isLong);
+ }
+ function _oraclePnl(Position storage p) internal view returns(int128 pnl) {
+  require(oraclePriceWbnb>0&&p.entryPriceWbnb>0,"NO_ORACLE_PRICE");
+  uint256 delta=oraclePriceWbnb>p.entryPriceWbnb?oraclePriceWbnb-p.entryPriceWbnb:p.entryPriceWbnb-oraclePriceWbnb;
+  uint256 amount=uint256(p.notional)*delta/p.entryPriceWbnb; require(amount<=uint256(uint128(type(int128).max)),"PNL_RANGE");
+  bool positive=p.isLong?(oraclePriceWbnb>=p.entryPriceWbnb):(oraclePriceWbnb<=p.entryPriceWbnb);
+  pnl=positive?int128(uint128(amount)):-int128(uint128(amount));
+ }
+ function closeHedge(bytes32 key) external nonReentrant returns(int128 pnl) {
+  require(authorizedHedgeAdapters[msg.sender],"HEDGE_ADAPTER"); Position storage p=positions[key];
+  require(p.open,"POSITION"); pnl=_oraclePnl(p); _closePosition(key,pnl);
+ }
+ function adjustHedge(bytes32 key,uint128 newNotional,uint8 newLeverage,bool newIsLong) external nonReentrant returns(bytes32 newKey) {
+  require(authorizedHedgeAdapters[msg.sender],"HEDGE_ADAPTER"); Position storage p=positions[key]; require(p.open,"POSITION");
+  address account=p.trader; uint32 subId=p.subId; int128 pnl=_oraclePnl(p); _closePosition(key,pnl);
+  newKey=_openHedge(account,subId,newNotional,newLeverage,newIsLong);
  }
  function createWhaleOrder(address token,address recipient,uint128 total,uint32 slices,uint64 interval) external returns(uint256 id){
   require(token!=address(0)&&recipient!=address(0)&&total>0&&slices>0&&slices<=total&&slices<=10_000&&interval>0,"ORDER");
