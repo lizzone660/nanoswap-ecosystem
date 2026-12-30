@@ -21,3 +21,11 @@ contract MockTreasuryRouter {
   return actualOut;
  }
 }
+contract MockTreasuryOracle {
+ uint8 public immutable decimals;
+ int256 public answer;
+ uint256 public updatedAt;
+ constructor(uint8 d,int256 a,uint256 t){decimals=d;answer=a;updatedAt=t;}
+ function setUpdatedAt(uint256 t) external {updatedAt=t;}
+ function latestRoundData() external view returns(uint80,int256,uint256,uint256,uint80){return(2,answer,updatedAt,updatedAt,2);}
+}
