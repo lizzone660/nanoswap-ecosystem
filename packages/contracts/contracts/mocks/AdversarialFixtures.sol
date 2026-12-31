@@ -34,3 +34,6 @@ contract ReentrantMockRouter {
         q = new uint256[](2); q[0] = amount; q[1] = amount;
     }
 }
+
+interface ITestFeeNotifierSink { function notifyFee(address asset,uint256 amount) external; }
+contract MockFeeNotifier { function notify(address treasury,address asset,uint256 amount) external { ITestFeeNotifierSink(treasury).notifyFee(asset,amount); } }
