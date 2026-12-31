@@ -24,3 +24,7 @@ Monorepo for the NanoSwap BNB Smart Chain ecosystem.
 ## Licensing
 
 Retain upstream notices and license texts. Review compatibility before combining or redistributing code.
+
+## Cross-repository frontend dependency baseline
+
+The NanoSwap website aligns `esbuild` to `^0.28.0` for compatibility with Vite 8.4.x. Frontend trading-panel and on-chain chart work must be independently verified before any production GO decision.
