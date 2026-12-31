@@ -229,7 +229,7 @@ contract NanoTreasurySplitter is Ownable, ReentrancyGuard {
             if (candidate == address(0) || candidate.code.length == 0) continue;
             try INanoTreasuryRouter(candidate).getAmountsOut(amount,path) returns (uint256[] memory quote) {
                 if (quote.length != 2 || quote[1] == 0) continue;
-                uint256 minOut = quote[1] * (BPS-slippageBps) / BPS;
+                uint256 minOut = Math.mulDiv(quote[1],BPS-slippageBps,BPS);
                 IERC20(asset).forceApprove(candidate,amount);
                 (bool ok,) = candidate.call(abi.encodeWithSelector(
                     INanoTreasuryRouter.swapExactTokensForTokens.selector,
@@ -360,7 +360,7 @@ contract NanoTreasurySplitter is Ownable, ReentrancyGuard {
     }
 
     function _valueUsdE8(uint256 amountWbnb,uint256 priceE8) private pure returns(uint256) {
-        return amountWbnb * priceE8 / 1 ether;
+        return Math.mulDiv(amountWbnb,priceE8,1 ether);
     }
 
     function _settleThresholds() private {
