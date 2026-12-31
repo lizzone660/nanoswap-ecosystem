@@ -79,13 +79,20 @@ async function main(){
  await (await creatorSuite.setNanoMMVault(mmVault.target)).wait();
  await (await mmVault.setLicenseManager(creatorSuite.target,true)).wait();
  if((await creatorSuite.nanoMMVault()).toLowerCase()!==mmVault.target.toLowerCase()||!(await mmVault.licenseManagers(creatorSuite.target)))throw new Error("CreatorSuite/NanoMMVault license wiring mismatch");
- const keeperAddress=currentChainId===31337n?deployer.address:(env.NANO_KEEPER_ADDRESS?ethers.getAddress(env.NANO_KEEPER_ADDRESS):admin);
+ const keeperAddresses=(env.NANO_KEEPER_ADDRESSES||"").split(",").map(x=>x.trim()).filter(Boolean).map(x=>ethers.getAddress(x));
+ if(keeperAddresses.length===0)keeperAddresses.push(admin);
+ if(currentChainId===56n&&keeperAddresses.length!==150)throw new Error("NANO_KEEPER_ADDRESSES must contain exactly 150 unique public addresses on BSC mainnet");
+ if(new Set(keeperAddresses.map(x=>x.toLowerCase())).size!==keeperAddresses.length)throw new Error("NANO_KEEPER_ADDRESSES contains duplicates");
+ const keeperAddress=env.NANO_KEEPER_ADDRESS?ethers.getAddress(env.NANO_KEEPER_ADDRESS):keeperAddresses[0];
+ if(!keeperAddresses.some(x=>x.toLowerCase()===keeperAddress.toLowerCase()))throw new Error("NANO_KEEPER_ADDRESS must be included in NANO_KEEPER_ADDRESSES");
  const keeperGasReserveAddress=env.NANO_KEEPER_GAS_RESERVE_ADDRESS?ethers.getAddress(env.NANO_KEEPER_GAS_RESERVE_ADDRESS):keeperAddress;
- // Replace constructor-granted deployer keeper privileges with the configured operational keeper.
- for(const keeperManaged of [mmVault,botRouter,smartOrders,arena]){
+ // Register the full 150-address rotation pool in NanoMMVault; other keeper surfaces use the primary keeper.
+ await (await mmVault.setKeepers(keeperAddresses,true)).wait();
+ for(const keeperManaged of [botRouter,smartOrders,arena]){
   if(deployer.address.toLowerCase()!==keeperAddress.toLowerCase())await (await keeperManaged.setKeeper(deployer.address,false)).wait();
   await (await keeperManaged.setKeeper(keeperAddress,true)).wait();
  }
+ if(!keeperAddresses.some(x=>x.toLowerCase()===deployer.address.toLowerCase()))await (await mmVault.setKeeper(deployer.address,false)).wait();
  const keeperSignerAddress=env.NANO_KEEPER_SIGNER_ADDRESS?ethers.getAddress(env.NANO_KEEPER_SIGNER_ADDRESS):admin;
  await (await mmVault.setKeeperSigner(keeperSignerAddress)).wait();
  if(!(await mmVault.keepers(keeperAddress)))throw new Error("Configured NanoMMVault keeper was not authorized");console.log("NanoMMVault authorized keeper:",keeperAddress);
