@@ -32,6 +32,10 @@ async function main(){
  if((await treasury.getAddress()).toLowerCase()!==treasuryPred.toLowerCase())throw new Error("Treasury address prediction mismatch");
  const nano=await deploy("NanoToken",treasuryPred,ethers.parseEther(env.NANO_TOTAL_SUPPLY||"100000000000"));
  if((await nano.getAddress()).toLowerCase()!==nanoPred.toLowerCase())throw new Error("NANO address prediction mismatch");
+ await (await nano.setDeveloperWallet(admin)).wait();
+ const developerAllocation=await nano.DEVELOPER_ALLOCATION();
+ if(deployer.address.toLowerCase()!==admin.toLowerCase())await (await nano.transfer(admin,developerAllocation)).wait();
+ if((await nano.balanceOf(admin))<developerAllocation)throw new Error("Admin developer allocation transfer mismatch");
  const factory=await deploy("NanoDexFactory",await treasury.getAddress());
  await (await treasury.setFeeSourceFactory(factory.target,true)).wait();
  const nanoRouter=await deploy("NanoDexRouter",await factory.getAddress(),wbnb);
@@ -145,6 +149,7 @@ async function main(){
  // Verify code and critical treasury/launchpad/vault/migration wiring before exporting any manifest.
  for(const item of deploymentInventory){const code=await ethers.provider.getCode(item.address);if(code==="0x")throw new Error("Missing runtime bytecode for "+item.name+" at "+item.address);}
  if((await mmVault.treasury()).toLowerCase()!==(await treasury.getAddress()).toLowerCase())throw new Error("NanoMMVault treasury wiring mismatch");
+ if((await nano.developerWallet()).toLowerCase()!==admin.toLowerCase()||(await migration.developerWallet()).toLowerCase()!==admin.toLowerCase()||(await treasury.adminProfitWallet()).toLowerCase()!==admin.toLowerCase())throw new Error("Developer/admin wallet cross-contract mismatch");
  if((await launchpad.treasury()).toLowerCase()!==(await treasury.getAddress()).toLowerCase())throw new Error("NanoLaunchpad treasury wiring mismatch");
  if((await migration.mmVault()).toLowerCase()!==(await mmVault.getAddress()).toLowerCase())throw new Error("NanoMigrationController MMVault wiring mismatch");
  if((await treasury.migrationController()).toLowerCase()!==(await migration.getAddress()).toLowerCase())throw new Error("Treasury migration-controller seed wiring mismatch");
