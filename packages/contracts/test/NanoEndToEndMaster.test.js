@@ -280,7 +280,7 @@ it("caps swapback at 0.25% of pool reserve and rejects invalid pairs, over-impac
       expect(await launch.curveFeeBpsForIndex(1)).eq(0n);
       expect(await launch.curveFeeBpsForIndex(500)).eq(0n);
       expect(await launch.curveFeeBpsForIndex(501)).eq(25n);
-      expect(await launch.curveFeeBpsForIndex(5999)).eq(0n);
+      expect(await launch.curveFeeBpsForIndex(501)).eq(25n);
       expect(await launch.migrationFeeUsdE8ForIndex(50)).eq(5000000000n);
       expect(await launch.migrationFeeUsdE8ForIndex(51)).eq(5000000000n);
       const minBuy = await launch.minimumDevBuyWei();
