@@ -393,48 +393,56 @@ async function main() {
   await advance(3600);
   await (await treasury.connect(users[1]).checkAndSweep()).wait();
 
-  // Isolated NanoMMVault bot heartbeats for canonical NANO and two graduated public tokens.
+  // Isolated NanoMMVault strategies for canonical NANO and two graduated public tokens.
   const botTokens = [
     { label: "Canonical $NANO", token: d.nano },
     ...launched.filter((item) => item.selectedDexMask === 7).slice(0, 2).map((item) => ({ label: "Public token #" + item.index, token: item.token })),
   ];
   const botMetrics = [];
-  let botIndex = 0;
+  const creatorSuite = await at("NanoCreatorSuite", d.ecosystem.creatorSuite);
+  const lifetimeLicenseFee = await creatorSuite.feeInWei(2500n * 10n ** 8n);
+  await (await creatorSuite.connect(admin).purchaseBotSourceLicense({ value: lifetimeLicenseFee })).wait();
   const pancakeBotRouter = await at("NanoDexRouter", d.routers.pancakeswap);
-  for (const item of botTokens) {
-    const index = botIndex++;
+  for (let index = 0; index < botTokens.length; index++) {
+    const item = botTokens[index];
     const allocation = E("0.003") + BigInt(index) * E("0.001");
-    await (await mmVault.allocateTokenReserve(item.token, allocation)).wait();
-    const beforeReserve = await mmVault.tokenWbnbReserves(item.token);
+    await (await creatorSuite.connect(admin).registerBotStrategy(item.token)).wait();
+    await (await mmVault.connect(admin).configureStrategy(item.token, true)).wait();
+    await (await wbnb.connect(admin).deposit({ value: allocation })).wait();
+    await (await wbnb.connect(admin).approve(await mmVault.getAddress(), allocation)).wait();
+    await (await mmVault.connect(admin).depositStrategy(item.token, allocation, 0)).wait();
+    const beforeLedger = await mmVault.strategies(await admin.getAddress(), item.token);
+    if (beforeLedger.wbnbBalance !== allocation) throw new Error("NanoMMVault WBNB funding mismatch for " + item.label);
     let mode = "heartbeat";
-    if (index === 0) {
-      await (await mmVault.executeTokenHeartbeatOrArbitrage(item.token, d.routers.nano, d.routers.pancakeswap, allocation, 0)).wait();
-      const heldAsset = await mmVault.tokenAssetReserves(item.token);
-      if (heldAsset === 0n || (await mmVault.tokenWbnbReserves(item.token)) !== beforeReserve - allocation) {
-        throw new Error("NanoMMVault buy heartbeat isolation failed for " + item.label);
-      }
-      await (await mmVault.executeTokenHeartbeatOrArbitrage(item.token, d.routers.nano, d.routers.pancakeswap, 0, 0)).wait();
-    } else {
-      // Move the PancakeSwap-side price upward with an independent funded buy, creating a real arb spread.
-      const priceImpactBuy = E("0.4");
+    if (index > 0) {
+      // Raise PancakeSwap's local price, then buy on NanoSwap and sell into the stronger venue.
+      const priceImpactBuy = E("0.1");
       await (await wbnb.connect(admin).approve(d.routers.pancakeswap, priceImpactBuy)).wait();
       await (await pancakeBotRouter.connect(admin).swapExactTokensForTokens(
         priceImpactBuy, 1, [d.external.wbnb, item.token], d.treasury, await deadline()
       )).wait();
-      const minProfit = E("0.00001");
-      await (await mmVault.executeTokenHeartbeatOrArbitrage(item.token, d.routers.nano, d.routers.pancakeswap, allocation, minProfit)).wait();
       mode = "arbitrage";
     }
-    const finalAsset = await mmVault.tokenAssetReserves(item.token);
-    const finalReserve = await mmVault.tokenWbnbReserves(item.token);
-    if (finalAsset !== 0n || finalReserve === 0n) throw new Error("NanoMMVault reserve retention failed for " + item.label);
-    if (mode === "arbitrage" && finalReserve <= allocation + E("0.00001")) throw new Error("NanoMMVault failed to retain verified arbitrage profit for " + item.label);
-    botMetrics.push({ label: item.label, mode, token: item.token, allocated: allocation, wbnbReserve: finalReserve, assetReserve: finalAsset, pnl: finalReserve - allocation });
+    await (await mmVault.connect(admin).executeStrategyTrade(
+      await admin.getAddress(), item.token, d.routers.nano, true, allocation, 0
+    )).wait();
+    const boughtLedger = await mmVault.strategies(await admin.getAddress(), item.token);
+    if (boughtLedger.tokenInventory === 0n || boughtLedger.wbnbBalance !== 0n) throw new Error("NanoMMVault isolated buy failed for " + item.label);
+    const sellRouter = index === 0 ? d.routers.nano : d.routers.pancakeswap;
+    const minProfit = index === 0 ? 0n : E("0.00001");
+    await (await mmVault.connect(admin).executeStrategyTrade(
+      await admin.getAddress(), item.token, sellRouter, false, boughtLedger.tokenInventory, minProfit
+    )).wait();
+    const finalLedger = await mmVault.strategies(await admin.getAddress(), item.token);
+    if (finalLedger.tokenInventory !== 0n || finalLedger.wbnbBalance === 0n) throw new Error("NanoMMVault reserve retention failed for " + item.label);
+    if (mode === "arbitrage" && finalLedger.wbnbBalance <= allocation + minProfit) throw new Error("NanoMMVault failed to retain verified arbitrage profit for " + item.label);
+    botMetrics.push({ label: item.label, mode, token: item.token, allocated: allocation, wbnbReserve: finalLedger.wbnbBalance, assetReserve: finalLedger.tokenInventory, pnl: finalLedger.wbnbBalance - allocation });
   }
   const isolatedReserveSum = botMetrics.reduce((sum, item) => sum + item.wbnbReserve, 0n);
-  if (isolatedReserveSum !== await mmVault.totalAllocatedWbnb()) throw new Error("NanoMMVault totalAllocatedWbnb does not equal the sum of per-token WBNB reserves");
-  for (const item of botTokens) if (await mmVault.tokenAssetReserves(item.token) !== 0n) throw new Error("Cross-token asset reserve contamination");
-  console.log("NanoMMVault isolated token heartbeats:", botMetrics.length, "tokens");
+  const vaultWbnbBalance = await wbnb.balanceOf(await mmVault.getAddress());
+  if (isolatedReserveSum !== vaultWbnbBalance) throw new Error("NanoMMVault physical WBNB balance differs from the sum of isolated user/token ledgers");
+  for (const item of botTokens) if ((await mmVault.strategies(await admin.getAddress(), item.token)).tokenInventory !== 0n) throw new Error("Cross-token asset reserve contamination");
+  console.log("NanoMMVault isolated token strategies:", botMetrics.length, "tokens; licensed user:", await admin.getAddress());
   for (const m of botMetrics) console.log("MMVAULT_TOKEN", m.label, m.mode, m.token, "WBNB reserve", ethers.formatEther(m.wbnbReserve), "asset reserve", ethers.formatEther(m.assetReserve), "realized P/L WBNB", ethers.formatEther(m.pnl));
 
   // Three regional waves. Each DEX pair receives a real taxed buy and sell; 30% extra pairs execute a second round trip.
