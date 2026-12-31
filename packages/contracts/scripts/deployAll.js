@@ -151,6 +151,10 @@ async function main(){
  for(const item of deploymentInventory){const code=await ethers.provider.getCode(item.address);if(code==="0x")throw new Error("Missing runtime bytecode for "+item.name+" at "+item.address);}
  if((await mmVault.treasury()).toLowerCase()!==(await treasury.getAddress()).toLowerCase())throw new Error("NanoMMVault treasury wiring mismatch");
  if((await nano.developerWallet()).toLowerCase()!==admin.toLowerCase()||(await migration.developerWallet()).toLowerCase()!==admin.toLowerCase()||(await treasury.adminProfitWallet()).toLowerCase()!==admin.toLowerCase())throw new Error("Developer/admin wallet cross-contract mismatch");
+ if(!(await nano.developerWalletFinalized()))throw new Error("NANO developer wallet was not finalized");
+ if(deployer.address.toLowerCase()!==admin.toLowerCase()&&((await nano.protocolContracts(deployer.address))||(await nano.taxExempt(deployer.address))))throw new Error("Deployer retained canonical NANO exemption after admin handoff");
+ if((await launchpad.creatorSuite()).toLowerCase()!==creatorSuite.target.toLowerCase())throw new Error("Launchpad CreatorSuite authorization mismatch");
+ if(!(await treasury.feeSourceFactories(factory.target))||!(await treasury.feeSources(v3Pool.target))||!(await treasury.feeSources(v3Derivatives.target))||!(await treasury.feeSources(v3Yield.target)))throw new Error("Treasury fee-source allowlist mismatch");
  if((await launchpad.treasury()).toLowerCase()!==(await treasury.getAddress()).toLowerCase())throw new Error("NanoLaunchpad treasury wiring mismatch");
  if((await migration.mmVault()).toLowerCase()!==(await mmVault.getAddress()).toLowerCase())throw new Error("NanoMigrationController MMVault wiring mismatch");
  if((await treasury.migrationController()).toLowerCase()!==(await migration.getAddress()).toLowerCase())throw new Error("Treasury migration-controller seed wiring mismatch");
