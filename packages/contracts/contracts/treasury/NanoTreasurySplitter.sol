@@ -8,7 +8,7 @@ import "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 
 interface INanoTreasuryWBNB { function deposit() external payable; function withdraw(uint256) external; }
-interface INanoTreasurySeedCurve { function graduated() external view returns (bool); function buyFor(address recipient,uint256 minNanoOut) external payable returns (uint256); }
+interface INanoTreasurySeedCurve { function graduated() external view returns (bool); function targetBnbWei() external view returns (uint256); function reserveWei() external view returns (uint256); function FEE_BPS() external view returns (uint256); function buyFor(address recipient,uint256 minNanoOut) external payable returns (uint256); }
 interface INanoTreasuryOracle {
     function latestRoundData() external view returns (uint80,int256,uint256,uint256,uint80);
     function decimals() external view returns (uint8);
@@ -244,14 +244,24 @@ contract NanoTreasurySplitter is Ownable, ReentrancyGuard {
     function _executeAutoSeedBatches(uint256 priceE8) private {
         uint256 batchWbnb = Math.mulDiv(AUTO_SEED_BATCH_USD_E8,1 ether,priceE8);
         require(batchWbnb > 0,"SEED_BATCH_ZERO");
-        while (autoSeedUsdE8 < AUTO_SEED_CAP_USD_E8 && autoSeedAccumulatorWbnb >= batchWbnb) {
-            autoSeedAccumulatorWbnb -= batchWbnb;
-            autoSeedUsdE8 += AUTO_SEED_BATCH_USD_E8;
+        while (autoSeedUsdE8 < AUTO_SEED_CAP_USD_E8) {
+            uint256 spendWbnb = batchWbnb;
+            INanoTreasurySeedCurve curve = INanoTreasurySeedCurve(migrationController);
+            uint256 target = curve.targetBnbWei();
+            uint256 reserve = curve.reserveWei();
+            if (reserve >= target) break;
+            uint256 maxGrossForGraduation = Math.mulDiv(target - reserve,BPS,BPS - curve.FEE_BPS());
+            if (maxGrossForGraduation < spendWbnb) spendWbnb = maxGrossForGraduation;
+            if (spendWbnb == 0 || autoSeedAccumulatorWbnb < spendWbnb) break;
+            autoSeedAccumulatorWbnb -= spendWbnb;
+            if (spendWbnb == batchWbnb) autoSeedUsdE8 += AUTO_SEED_BATCH_USD_E8;
+            else autoSeedUsdE8 += Math.mulDiv(spendWbnb,priceE8,1 ether);
+            if (autoSeedUsdE8 > AUTO_SEED_CAP_USD_E8) autoSeedUsdE8 = AUTO_SEED_CAP_USD_E8;
             unwrappingSeedBnb = true;
-            INanoTreasuryWBNB(wbnb).withdraw(batchWbnb);
+            INanoTreasuryWBNB(wbnb).withdraw(spendWbnb);
             unwrappingSeedBnb = false;
-            uint256 nanoOut = INanoTreasurySeedCurve(migrationController).buyFor{value:batchWbnb}(adminProfitWallet,0);
-            emit AutoSeedExecuted(adminProfitWallet,batchWbnb,autoSeedUsdE8,nanoOut);
+            uint256 nanoOut = curve.buyFor{value:spendWbnb}(adminProfitWallet,0);
+            emit AutoSeedExecuted(adminProfitWallet,spendWbnb,autoSeedUsdE8,nanoOut);
             if (!_autoSeedActive()) break;
         }
     }
