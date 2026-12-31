@@ -117,18 +117,15 @@ async function main() {
     const fundingTx = await admin.sendTransaction({ to: promoWallet.address, value: E("0.1") });
     await fundingTx.wait();
   }
-  const promoMin = await launchpad.minimumPromoDevBuyWei();
   const launched = [];
   let paidCurveFees = 0n;
   for (let index = 1; index <= 200; index++) {
     const signer = promoWallets[Math.floor((index - 1) / 2)];
     const promo = index <= 500;
-    const creator = await signer.getAddress();
-    const value = promoMin;
     const selectedDexMask = index <= 70 ? 1 : (index <= 140 ? 3 : 7);
-    const tx = await launchpad.connect(signer).createTokenForWithDexMask(
-      creator, "NanoSim " + index, "NS" + index, E("1000000000"), 100, 100, 0, selectedDexMask,
-      { value }
+    const tx = await launchpad.connect(signer).createTokenWithDexSelection(
+      "NanoSim " + index, "NS" + index, E("1000000000"), 100, 100, 0, selectedDexMask,
+      { value: 0n }
     );
     const receipt = await tx.wait();
     const event = receipt.logs.map((log) => {
