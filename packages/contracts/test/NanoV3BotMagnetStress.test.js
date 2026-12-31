@@ -4,7 +4,8 @@ const { ethers } = require("hardhat");
 describe("NanoSwap V3 bot-magnet engine", function () {
   async function fixture() {
     const [owner, trader, mm, liquidity, asia, keeper] = await ethers.getSigners();
-    const deploy = async (name,...args) => { const F=await ethers.getContractFactory(name);const x=await F.deploy(...args);await x.waitForDeployment();return x; };
+    let treasuryRef;
+    const deploy = async (name,...args) => { const F=await ethers.getContractFactory(name);const x=await F.deploy(...args);await x.waitForDeployment();if(treasuryRef&&["NanoV3SingletonPool","NanoV3DerivativesAndIntents","NanoV3YieldAndSocialEngine"].includes(name))await treasuryRef.setFeeSource(await x.getAddress(),true);return x; };
     const wbnb=await deploy("MockWBNB");
     const usdt=await deploy("MockERC20","Tether USD","USDT",18);
     const feed=await deploy("MockPriceFeed",8,200000000000n);
@@ -12,6 +13,7 @@ describe("NanoSwap V3 bot-magnet engine", function () {
     const factory=await deploy("NanoDexFactory",sink.target);
     const router=await deploy("NanoDexRouter",factory.target,wbnb.target);
     const treasury=await deploy("NanoTreasurySplitter",owner.address,usdt.target,usdt.target);
+    treasuryRef=treasury;
     await treasury.configureSettlement(wbnb.target,router.target,feed.target,100,86400);
     await treasury.configureBuckets(mm.address,liquidity.address,asia.address,keeper.address);
     const pool=await deploy("NanoV3SingletonPool",wbnb.target,treasury.target);
