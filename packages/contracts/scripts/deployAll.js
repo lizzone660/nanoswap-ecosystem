@@ -11,6 +11,8 @@ async function main(){
  const local=["hardhat","localhost"].includes(hre.network.name)&&currentChainId!==56n;
  let wbnb,usdt,usdc,pancake,biswap,feed;
  const admin=env.NANO_ADMIN_PROFIT_WALLET?ethers.getAddress(env.NANO_ADMIN_PROFIT_WALLET):deployer.address;
+ const keeperGasReserveAddress=env.NANO_KEEPER_GAS_RESERVE_ADDRESS?ethers.getAddress(env.NANO_KEEPER_GAS_RESERVE_ADDRESS):(local?deployer.address:null);
+ if(!keeperGasReserveAddress)throw new Error("NANO_KEEPER_GAS_RESERVE_ADDRESS is required for production auto-seed keeper funding");
  if(local){
   wbnb=(await deploy("MockWBNB")).target;
   usdt=(await deploy("MockERC20","Tether USD","USDT",18)).target;
@@ -105,7 +107,7 @@ async function main(){
  await (await commerceB2BV2.setReporter(deployer.address,true)).wait();
  await (await rebateHub.setRewardReserveSource(migration.target)).wait();
  await (await migration.setRewardsHub(rebateHub.target)).wait();
- await (await treasury.configureBuckets(mmVault.target,await migration.marketReserveVault(),rebateHub.target,env.NANO_KEEPER_GAS_RESERVE_ADDRESS?ethers.getAddress(env.NANO_KEEPER_GAS_RESERVE_ADDRESS):deployer.address)).wait();
+ await (await treasury.configureBuckets(mmVault.target,await migration.marketReserveVault(),rebateHub.target,keeperGasReserveAddress)).wait();
  await (await migration.setMMVault(mmVault.target)).wait();
  await (await treasury.setMigrationController(migration.target)).wait();
  await (await migration.setTreasurySeedCaller(treasury.target)).wait();
@@ -114,13 +116,14 @@ async function main(){
  await (await factory.setPairFeeExempt(pairs.nanoUsdt,mmVault.target,true)).wait();
  await (await nano.setTradingLaunched()).wait();
  const cex=(env.NANO_CEX_HOT_WALLETS||"").split(",").map(x=>x.trim()).filter(Boolean).map(x=>ethers.getAddress(x));if(cex.length)await (await nano.setTaxExemptBatch(cex,true)).wait();
- const out={chainId:(await ethers.provider.getNetwork()).chainId.toString(),deployer:deployer.address,treasury:treasury.target,nano:nano.target,factory:factory.target,nanoRouter:nanoRouter.target,routers:{nano:nanoRouter.target,pancakeswap:pancake,biswap},launchpad:launchpad.target,migrationController:migration.target,marketReserveVault,tokenLiquidityExecutor:liquidityExecutor.target,tokenDeployer:tokenDeployer.target,aggregator:aggregator.target,v2:{defiVaults:await defiV2.getAddress(),socialFi:await socialFiV2.getAddress(),commerceB2B:await commerceB2BV2.getAddress(),stablecoinDecimals:stableDecimals},ecosystem:{botRouter:botRouter.target,creatorSuite:creatorSuite.target,lens:lens.target,smartOrders:smartOrders.target,arenaStaking:arena.target,rebateAndAsiaHub:rebateHub.target,mmVault:mmVault.target},v3:{singletonPool:v3Pool.target,derivativesAndIntents:v3Derivatives.target,yieldAndSocialEngine:v3Yield.target,yieldAdapter:v3Adapter.target,poolIds:Object.fromEntries(Object.entries(v3Pools).map(([k,v])=>[k,v.toString()]))},adapters:{nano:nanoAdapter.target,pancakeswap:pancakeAdapter.target,biswap:biswapAdapter.target},pairs,external:{wbnb,usdt,usdc,priceFeed:feed,adminProfitWallet:admin,keeperSigner:env.NANO_KEEPER_SIGNER_ADDRESS?ethers.getAddress(env.NANO_KEEPER_SIGNER_ADDRESS):deployer.address,keeperAddress},localMocks:local,deploymentInventory};
+ const out={chainId:(await ethers.provider.getNetwork()).chainId.toString(),deployer:deployer.address,treasury:treasury.target,nano:nano.target,factory:factory.target,nanoRouter:nanoRouter.target,routers:{nano:nanoRouter.target,pancakeswap:pancake,biswap},launchpad:launchpad.target,migrationController:migration.target,marketReserveVault,tokenLiquidityExecutor:liquidityExecutor.target,tokenDeployer:tokenDeployer.target,aggregator:aggregator.target,v2:{defiVaults:await defiV2.getAddress(),socialFi:await socialFiV2.getAddress(),commerceB2B:await commerceB2BV2.getAddress(),stablecoinDecimals:stableDecimals},ecosystem:{botRouter:botRouter.target,creatorSuite:creatorSuite.target,lens:lens.target,smartOrders:smartOrders.target,arenaStaking:arena.target,rebateAndAsiaHub:rebateHub.target,mmVault:mmVault.target},v3:{singletonPool:v3Pool.target,derivativesAndIntents:v3Derivatives.target,yieldAndSocialEngine:v3Yield.target,yieldAdapter:v3Adapter.target,poolIds:Object.fromEntries(Object.entries(v3Pools).map(([k,v])=>[k,v.toString()]))},adapters:{nano:nanoAdapter.target,pancakeswap:pancakeAdapter.target,biswap:biswapAdapter.target},pairs,external:{wbnb,usdt,usdc,priceFeed:feed,adminProfitWallet:admin,keeperGasReserve:keeperGasReserveAddress,keeperSigner:env.NANO_KEEPER_SIGNER_ADDRESS?ethers.getAddress(env.NANO_KEEPER_SIGNER_ADDRESS):deployer.address,keeperAddress},localMocks:local,deploymentInventory};
  // Verify code and critical treasury/launchpad/vault/migration wiring before exporting any manifest.
  for(const item of deploymentInventory){const code=await ethers.provider.getCode(item.address);if(code==="0x")throw new Error("Missing runtime bytecode for "+item.name+" at "+item.address);}
  if((await mmVault.treasury()).toLowerCase()!==(await treasury.getAddress()).toLowerCase())throw new Error("NanoMMVault treasury wiring mismatch");
  if((await launchpad.treasury()).toLowerCase()!==(await treasury.getAddress()).toLowerCase())throw new Error("NanoLaunchpad treasury wiring mismatch");
  if((await migration.mmVault()).toLowerCase()!==(await mmVault.getAddress()).toLowerCase())throw new Error("NanoMigrationController MMVault wiring mismatch");
  if((await treasury.migrationController()).toLowerCase()!==(await migration.getAddress()).toLowerCase())throw new Error("Treasury migration-controller seed wiring mismatch");
+ if((await treasury.keeperGasReserve()).toLowerCase()!==keeperGasReserveAddress.toLowerCase())throw new Error("Treasury keeper gas tank wiring mismatch");
  if((await migration.treasurySeedCaller()).toLowerCase()!==(await treasury.getAddress()).toLowerCase())throw new Error("Migration treasury seed-caller authorization mismatch");
  if((await mmVault.keepers(keeperAddress))!==true)throw new Error("NanoMMVault keeper authorization mismatch");
  const inventoryNames=deploymentInventory.map(x=>x.name);

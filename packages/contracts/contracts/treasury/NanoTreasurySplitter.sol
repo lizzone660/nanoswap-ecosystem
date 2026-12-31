@@ -46,6 +46,7 @@ contract NanoTreasurySplitter is Ownable, ReentrancyGuard {
     uint256 public autoSeedAccumulatorWbnb;
     uint256 public autoSeedUsdE8;
     bool private unwrappingSeedBnb;
+    bool private processingNativeFee;
 
     uint256 public devAccruedWbnb;
     uint256 public ecosystemAccruedWbnb;
@@ -160,10 +161,15 @@ contract NanoTreasurySplitter is Ownable, ReentrancyGuard {
     }
 
     receive() external payable {
-        if (unwrappingSeedBnb) return;
-        require(wbnb != address(0),"NOT_CONFIGURED");
+        if (unwrappingSeedBnb) {
+            require(msg.sender == wbnb,"UNWRAP_SENDER");
+            return;
+        }
+        require(!processingNativeFee && wbnb != address(0),"NATIVE_FEE_REENTRANCY");
+        processingNativeFee = true;
         INanoTreasuryWBNB(wbnb).deposit{value:msg.value}();
         _creditWbnb(msg.sender,address(0),msg.value,msg.value);
+        processingNativeFee = false;
     }
 
     function _swapIntoWbnb(address asset,uint256 amount) private {
