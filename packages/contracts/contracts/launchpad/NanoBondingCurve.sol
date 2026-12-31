@@ -10,6 +10,8 @@ interface IPriceFeed {function latestRoundData() external view returns(uint80,in
 interface ICurveMigrationAdapter {function addLiquidityNative(address token,uint256 tokenAmount,address recipient) external payable returns(uint256,uint256,uint256);function pairForToken(address token) external view returns(address);function wbnb() external view returns(address);}
 interface ICurveTokenPairRegistrar {function registerDexPair(address pair,address wbnb) external;}
 interface IRegisteredDexPair { function token0() external view returns(address); function token1() external view returns(address); }
+interface INanoCurveBurnReserve { function initialize(address token,uint256 amount) external; function burnForMilestone(uint256 milestone,uint256 amount) external; function fundedTokens() external view returns(uint256); function burnedTokens() external view returns(uint256); function lastMilestone() external view returns(uint256); }
+interface INanoCurveTokenBurnHooks { function setBurnReserve(address reserve) external; function burnFromReserve(uint256 amount) external; }
 interface INanoTreasuryFeeQueue { function notifyERC20Fee(address asset,uint256 amount) external; }
 contract NanoCurveToken is ERC20 {
  using SafeERC20 for IERC20;
@@ -17,7 +19,7 @@ contract NanoCurveToken is ERC20 {
  uint16 public immutable buyTaxBps; uint16 public immutable sellTaxBps; uint16 public immutable protocolTaxBps; uint16 public immutable maxWalletBps;
  uint256 public immutable maxWallet; uint256 public immutable maxTx; bool public creatorInitialBuyComplete;
  mapping(address=>bool) public taxExempt; mapping(address=>bool) public walletExempt; mapping(address=>bool) public isDexPair; mapping(address=>bool) public verifiedInfrastructureExempt;
- address public primaryDexPair; address public registeredWbnb; uint8 public activeDexPairCount;
+ address public primaryDexPair; address public registeredWbnb; uint8 public activeDexPairCount; address public burnReserve;
  event ExemptionSet(address indexed account,bool exempt);
  event DexPairRegistered(address indexed pair,address indexed wbnb,uint8 indexed dexIndex,bool primary);
  event TradingTaxCollected(address indexed pair,address indexed trader,uint256 protocolTax,uint256 creatorTax,address treasuryRecipient,address creatorRecipient);
@@ -28,6 +30,14 @@ contract NanoCurveToken is ERC20 {
   taxExempt[c]=true;taxExempt[sink]=true;walletExempt[c]=true;walletExempt[curve_]=true;walletExempt[sink]=true;verifiedInfrastructureExempt[curve_]=true;verifiedInfrastructureExempt[sink]=true;
   for(uint256 i;i<3;i++){if(venueExempt[i]!=address(0)){taxExempt[venueExempt[i]]=true;walletExempt[venueExempt[i]]=true;verifiedInfrastructureExempt[venueExempt[i]]=true;}}
   _mint(curve_,supply);
+ function setBurnReserve(address reserve) external {
+  require(msg.sender==curve&&burnReserve==address(0)&&reserve.code.length>0,"BURN_RESERVE");
+  burnReserve=reserve;
+ }
+ function burnFromReserve(uint256 amount) external {
+  require(msg.sender==burnReserve&&burnReserve!=address(0)&&amount>0,"BURN_ONLY");
+  _burn(burnReserve,amount);
+ }
  }
  function registerDexPair(address pair,address wbnb) external {
   require(msg.sender==curve,"CURVE_ONLY");
@@ -99,7 +109,9 @@ contract NanoCurveToken is ERC20 {
 }
 contract NanoBondingCurve is Ownable,ReentrancyGuard {
  using SafeERC20 for IERC20;
+ uint256 public constant BURN_RESERVE_BPS=100;uint256 public constant BURN_MILESTONE_WEI=0.01 ether;uint256 public constant BURN_MILESTONES=TARGET_RESERVE/BURN_MILESTONE_WEI;
  uint256 public constant BPS=10_000;uint256 public constant VIRTUAL_BNB=1 ether;uint256 public constant VIRTUAL_TOKEN=1_000_000_000 ether;uint256 public constant TARGET_RESERVE=24 ether;
+ INanoCurveBurnReserve public immutable burnReserve;uint256 public reserveHighWaterWei;
  address public treasury;address public immutable priceFeed;address public token;uint16 public immutable curveFeeBps;uint256 public immutable migrationFeeUsdE8;
  uint256 public constant IGNITION_WINDOW_BLOCKS=5;uint256 public constant IGNITION_BUY_CAP_BPS=200;
  bool public promotionalLaunch;address public launchCreator;uint256 public ignitionBlock;uint256 public ignitionWalletBuyCap;
@@ -107,10 +119,12 @@ contract NanoBondingCurve is Ownable,ReentrancyGuard {
  uint256 public reserveWei;uint256 public virtualBnbReserve=VIRTUAL_BNB;uint256 public virtualTokenReserve=VIRTUAL_TOKEN;address[3] public adapters;uint8 public selectedDexMask=7;bool public graduated;
  event Bought(address indexed buyer,uint256 bnbIn,uint256 tokensOut,uint256 fee);event Sold(address indexed seller,uint256 tokensIn,uint256 bnbOut,uint256 fee);event Graduated(uint256 feeWei,uint256 liquidityWei);
  constructor(address sink,address feed,uint16 feeBps,uint256 migrationUsdE8,address[3] memory venues) Ownable(msg.sender) {
-  require(sink!=address(0)&&feed!=address(0)&&feeBps<=25&&migrationUsdE8>0,"ARGS");treasury=sink;priceFeed=feed;curveFeeBps=feeBps;migrationFeeUsdE8=migrationUsdE8;adapters=venues;
+  require(sink!=address(0)&&feed!=address(0)&&feeBps<=25&&migrationUsdE8>0,"ARGS");treasury=sink;priceFeed=feed;curveFeeBps=feeBps;migrationFeeUsdE8=migrationUsdE8;adapters=venues;burnReserve=INanoCurveBurnReserve(address(new NanoCurveBurnReserve(address(this))));
  }
  function bindToken(address t,bool promotional_,address creator_) external onlyOwner {
   require(token==address(0)&&t!=address(0)&&creator_!=address(0),"BOUND");token=t;promotionalLaunch=promotional_;launchCreator=creator_;
+  uint256 reserveTokens=Math.mulDiv(IERC20(t).totalSupply(),BURN_RESERVE_BPS,BPS);require(reserveTokens>0,"BURN_RESERVE_TOO_SMALL");
+  INanoCurveTokenBurnHooks(t).setBurnReserve(address(burnReserve));IERC20(t).safeTransfer(address(burnReserve),reserveTokens);burnReserve.initialize(t,reserveTokens);
   ignitionWalletBuyCap=Math.mulDiv(IERC20(t).totalSupply(),IGNITION_BUY_CAP_BPS,BPS);require(ignitionWalletBuyCap>0,"IGNITION_CAP");
  }
  function setSelectedDexMask(uint8 mask) external onlyOwner {require(!graduated&&mask>0&&mask<=7,"DEX_MASK");selectedDexMask=mask;}
@@ -121,13 +135,24 @@ contract NanoBondingCurve is Ownable,ReentrancyGuard {
  function _buy(address receiver,uint256 minOut) private returns(uint256 received) {
   require(!graduated&&token!=address(0)&&msg.value>0,"STATE");if(ignitionBlock==0)ignitionBlock=block.number;uint256 fee=Math.mulDiv(msg.value,curveFeeBps,BPS);uint256 netBnb=msg.value-fee;uint256 grossTokens=quoteBuy(netBnb);
   require(grossTokens>0&&IERC20(token).balanceOf(address(this))>=grossTokens,"INVENTORY");
-  virtualBnbReserve+=netBnb;virtualTokenReserve-=grossTokens;reserveWei+=netBnb;
+  virtualBnbReserve+=netBnb;virtualTokenReserve-=grossTokens;reserveWei+=netBnb;_advanceBurnHighWater();
   if(fee>0){(bool ok,)=payable(treasury).call{value:fee}("");require(ok,"FEE_TRANSFER");}
   uint256 beforeBal=IERC20(token).balanceOf(receiver);IERC20(token).safeTransfer(receiver,grossTokens);received=IERC20(token).balanceOf(receiver)-beforeBal;
   require(received>=minOut,"MIN_TOKENS_OUT");
   if(promotionalLaunch&&receiver!=launchCreator&&block.number<ignitionBlock+IGNITION_WINDOW_BLOCKS){uint256 nextBought=ignitionBought[receiver]+received;require(nextBought<=ignitionWalletBuyCap,"IGNITION_MAX_BUY");ignitionBought[receiver]=nextBought;}
   lastBuyBlock[receiver]=block.number;emit Bought(receiver,msg.value,received,fee);
   if(reserveWei>=TARGET_RESERVE)_graduate();
+ function _advanceBurnHighWater() private {
+  if(reserveWei>reserveHighWaterWei)reserveHighWaterWei=reserveWei;
+  uint256 milestone=reserveHighWaterWei/BURN_MILESTONE_WEI;
+  if(milestone>BURN_MILESTONES)milestone=BURN_MILESTONES;
+  uint256 previous=burnReserve.lastMilestone();
+  if(milestone>previous){
+   uint256 targetBurned=milestone==BURN_MILESTONES?burnReserve.fundedTokens():Math.mulDiv(burnReserve.fundedTokens(),milestone,BURN_MILESTONES);
+   uint256 amount=targetBurned-burnReserve.burnedTokens();
+   burnReserve.burnForMilestone(milestone,amount);
+  }
+ }
  }
  function sell(uint256 amount,uint256 minBnbOut) external nonReentrant returns(uint256 out) {
   require(!graduated&&token!=address(0)&&amount>0,"STATE");require(lastBuyBlock[msg.sender]!=block.number,"SAME_BLOCK_DUMP");uint256 beforeBal=IERC20(token).balanceOf(address(this));IERC20(token).safeTransferFrom(msg.sender,address(this),amount);uint256 curveTokens=IERC20(token).balanceOf(address(this))-beforeBal;
@@ -166,4 +191,29 @@ contract NanoBondingCurve is Ownable,ReentrancyGuard {
   emit Graduated(fee,liquidity);
  }
  receive() external payable {}
+
+
+contract NanoCurveBurnReserve {
+ using SafeERC20 for IERC20;
+ address public immutable curve;
+ address public token;
+ uint256 public fundedTokens;
+ uint256 public burnedTokens;
+ uint256 public lastMilestone;
+ event ReserveFunded(address indexed token,uint256 amount);
+ event MilestoneBurned(uint256 indexed milestone,uint256 amount,uint256 cumulativeBurned);
+ modifier onlyCurve(){require(msg.sender==curve,"CURVE_ONLY");_;}
+ constructor(address curve_){require(curve_!=address(0),"CURVE");curve=curve_;}
+ function initialize(address token_,uint256 amount) external onlyCurve {
+  require(token==address(0)&&token_.code.length>0&&amount>0,"INITIALIZED");
+  require(IERC20(token_).balanceOf(address(this))>=amount,"RESERVE_NOT_FUNDED");
+  token=token_;fundedTokens=amount;emit ReserveFunded(token_,amount);
+ }
+ function burnForMilestone(uint256 milestone,uint256 amount) external onlyCurve {
+  require(token!=address(0)&&milestone>lastMilestone&&amount<=fundedTokens-burnedTokens,"MILESTONE");
+  lastMilestone=milestone;
+  if(amount>0){burnedTokens+=amount;INanoCurveTokenBurnHooks(token).burnFromReserve(amount);}
+  emit MilestoneBurned(milestone,amount,burnedTokens);
+ }
+}
 }
