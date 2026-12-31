@@ -16,13 +16,13 @@ describe("NanoSwap 24-hour / 6,000-token deterministic VM stress and accounting 
     await token.setExternalDexPair(pair.address, true);
     await token.transfer(pair.address, E("1000000"));
     await token.enablePostMigration();
-    await token.setTradingLaunched(); // All 5,999 launched tokens (200 promotional, 5,799 fee-paying) and NANO are graduated before minute zero.
+    await token.setTradingLaunched(); // All 5,999 launched tokens (500 promotional, 5,499 fee-paying) and NANO are graduated before minute zero.
     expect(await token.tradingLaunched()).eq(true);
 
     const MINUTES = 1440;
     const INTERVAL_SECONDS = 120;
     const INTERVALS = MINUTES * 60 / INTERVAL_SECONDS;
-    const TOKEN_SCOPE = 6000; // 5,999 graduated launched tokens (200 promotional + 5,799 standard-fee) + NANO mother token.
+    const TOKEN_SCOPE = 6000; // 5,999 graduated launched tokens (500 promotional + 5,499 standard-fee) + NANO mother token.
     const TX_PER_TOKEN_PER_INTERVAL = 50;
     const USD_PER_SIMULATED_TX = USD(50);
     const TX_PER_INTERVAL = BigInt(TOKEN_SCOPE * TX_PER_TOKEN_PER_INTERVAL);
