@@ -21,10 +21,6 @@ contract NanoCreatorSuite is Ownable,ReentrancyGuard {
  uint256 public constant BOT_MONTHLY_SUBSCRIPTION_USD_E8=1_999e8;
  mapping(address=>bool) public hasLifetimeBotLicense;
  mapping(address=>uint64) public botSubscriptionExpiry;
- uint256 public constant BOT_LIFETIME_LICENSE_USD_E8=2_500e8;
- uint256 public constant BOT_MONTHLY_SUBSCRIPTION_USD_E8=1_999e8;
- mapping(address=>bool) public hasLifetimeBotLicense;
- mapping(address=>uint64) public botSubscriptionExpiry;
  struct Lock {address token;address beneficiary;uint256 amount;uint64 unlockAt;bool released;}
  mapping(uint256=>Lock) public locks;
  event TokenBundled(address indexed creator,address indexed token,address indexed curve,uint256 wallets);
@@ -35,8 +31,6 @@ contract NanoCreatorSuite is Ownable,ReentrancyGuard {
  event BotLifetimeLicensePurchased(address indexed user,uint256 bnbWei);
  event NanoMMVaultSet(address indexed vault);
  event BotStrategyLicensed(address indexed user,address indexed token,uint8 licensedTier);
- event BotSubscriptionRenewed(address indexed user,uint256 months,uint64 expiry,uint256 bnbWei);
- event BotLifetimeLicensePurchased(address indexed user,uint256 bnbWei);
  event BotSubscriptionRenewed(address indexed user,uint256 months,uint64 expiry,uint256 bnbWei);
  constructor(address l,address sink) Ownable(msg.sender){require(l.code.length>0&&sink.code.length>0,"SPLITTER_REQUIRED");require(INanoCreatorTreasurySplitter(sink).adminProfitWallet()!=address(0),"SPLITTER_REQUIRED");launchpad=INanoLaunchpadBatch(l);treasury=sink;}
  function configureFees(uint256 a,uint256 b,uint256 c,uint256 d,uint256 e) external onlyOwner {require(a>0&&b>0&&c>0&&d>0&&e>0,"FEES");launchFeeUsdE8=a;airdropFeeUsdE8=b;lockFeeUsdE8=c;burnFeeUsdE8=d;renounceFeeUsdE8=e;}
@@ -59,17 +53,6 @@ contract NanoCreatorSuite is Ownable,ReentrancyGuard {
   uint8 tier=hasLifetimeBotLicense[msg.sender]?2:(botSubscriptionExpiry[msg.sender]>block.timestamp?1:0);
   require(tier>0,"LICENSE_REQUIRED");INanoCreatorLicenseVault(nanoMMVault).setStrategyLicense(msg.sender,token,tier,tier==1?botSubscriptionExpiry[msg.sender]:0);emit BotStrategyLicensed(msg.sender,token,tier);
  }
- function purchaseBotSourceLicense() external payable nonReentrant {
-  require(!hasLifetimeBotLicense[msg.sender],"LICENSE_EXISTS");uint256 fee=_collect(BOT_LIFETIME_LICENSE_USD_E8);hasLifetimeBotLicense[msg.sender]=true;
-  uint256 excess=msg.value-fee;if(excess>0){(bool refunded,)=payable(msg.sender).call{value:excess}("");require(refunded,"REFUND");}emit BotLifetimeLicensePurchased(msg.sender,fee);
- }
- function subscribeMonthlyBot(uint256 months_) external payable nonReentrant {
-  require(months_>0&&months_<=24,"MONTHS");uint256 fee=_collect(BOT_MONTHLY_SUBSCRIPTION_USD_E8*months_);
-  uint256 start=botSubscriptionExpiry[msg.sender]>block.timestamp?botSubscriptionExpiry[msg.sender]:block.timestamp;
-  uint256 expiry=start+months_*30 days;require(expiry<=type(uint64).max,"EXPIRY");botSubscriptionExpiry[msg.sender]=uint64(expiry);
-  uint256 excess=msg.value-fee;if(excess>0){(bool refunded,)=payable(msg.sender).call{value:excess}("");require(refunded,"REFUND");}emit BotSubscriptionRenewed(msg.sender,months_,uint64(expiry),fee);
- }
- function isBotSubscriptionActive(address user) external view returns(bool){return botSubscriptionExpiry[user]>block.timestamp;}
  function isStrategyLicenseActive(address user) external view returns(bool){return hasLifetimeBotLicense[user]||botSubscriptionExpiry[user]>block.timestamp;}
  function launchBundledToken(string calldata n,string calldata s,uint256 supply,uint16 buyTax,uint16 sellTax,uint16 maxWalletBps,address[] calldata wallets,uint256[] calldata buys,uint256 minTokens) external payable nonReentrant returns(address token,address curve){
  require(wallets.length>0&&wallets.length<=5&&wallets.length==buys.length,"WALLETS");uint256 fee=_collect(launchFeeUsdE8);uint256 total;
