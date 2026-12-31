@@ -7,6 +7,7 @@ import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import "@openzeppelin/contracts/utils/math/Math.sol";
 interface INanoLaunchpadBatch { function createTokenFor(address,string calldata,string calldata,uint256,uint16,uint16,uint16) external payable returns(address,address); function priceFeed() external view returns(address); }
 interface INanoCreatorTreasurySplitter { function adminProfitWallet() external view returns(address); }
+interface INanoCreatorExternalFeeSplitter { function collectExternalERC20Fee(address asset,address payer,uint256 amount,uint256 minWbnb) external returns(uint256); }
 interface INanoCreatorLicenseVault { function setStrategyLicense(address user,address token,uint8 licensedTier,uint64 expiresAt) external; }
 interface INanoCurveBuy { function buyFor(address,uint256) external payable; }
 interface IOwnableToken { function owner() external view returns(address); function renounceOwnership() external; }
@@ -45,6 +46,23 @@ contract NanoCreatorSuite is Ownable,ReentrancyGuard {
  function purchaseBotSourceLicense() external payable nonReentrant {
   require(!hasLifetimeBotLicense[msg.sender],"LICENSE_EXISTS");uint256 fee=_collect(BOT_LIFETIME_LICENSE_USD_E8);hasLifetimeBotLicense[msg.sender]=true;
   uint256 excess=msg.value-fee;if(excess>0){(bool refunded,)=payable(msg.sender).call{value:excess}("");require(refunded,"REFUND");}emit BotLifetimeLicensePurchased(msg.sender,fee);
+ }
+ function purchaseBotSourceLicenseWithToken(address paymentToken,uint256 amount) external nonReentrant {
+  require(!hasLifetimeBotLicense[msg.sender],"LICENSE_EXISTS");_collectExternalToken(BOT_LIFETIME_LICENSE_USD_E8,paymentToken,amount);hasLifetimeBotLicense[msg.sender]=true;emit BotLifetimeLicensePurchased(msg.sender,amount);
+ }
+ function subscribeMonthlyBotWithToken(uint256 months_,address paymentToken,uint256 amount) external nonReentrant {
+  require(months_>0&&months_<=24,"MONTHS");_collectExternalToken(BOT_MONTHLY_SUBSCRIPTION_USD_E8*months_,paymentToken,amount);
+  uint256 start=botSubscriptionExpiry[msg.sender]>block.timestamp?botSubscriptionExpiry[msg.sender]:block.timestamp;
+  uint256 expiry=start+months_*30 days;require(expiry<=type(uint64).max,"EXPIRY");botSubscriptionExpiry[msg.sender]=uint64(expiry);
+  emit BotSubscriptionRenewed(msg.sender,months_,uint64(expiry),amount);
+ }
+ function _collectExternalToken(uint256 usdE8,address paymentToken,uint256 amount) private {
+  require(paymentToken!=address(0)&&paymentToken!=treasury&&amount>0,"PAYMENT_TOKEN");
+  uint256 minWbnb=feeInWei(usdE8);
+  IERC20(paymentToken).safeTransferFrom(msg.sender,address(this),amount);
+  IERC20(paymentToken).forceApprove(treasury,amount);
+  INanoCreatorExternalFeeSplitter(treasury).collectExternalERC20Fee(paymentToken,address(this),amount,minWbnb);
+  IERC20(paymentToken).forceApprove(treasury,0);
  }
  function subscribeMonthlyBot(uint256 months_) external payable nonReentrant {
   require(months_>0&&months_<=24,"MONTHS");uint256 fee=_collect(BOT_MONTHLY_SUBSCRIPTION_USD_E8*months_);
