@@ -112,14 +112,18 @@ async function main() {
 
   // The deployed protocol grants 5,999 promotional launches, capped at two per creator.
   // This 200-launch simulation therefore uses 100 distinct creator identities twice each.
-  const promoCreators = Array.from({ length: 100 }, () => ethers.Wallet.createRandom().address);
+  const promoWallets = Array.from({ length: 100 }, () => ethers.Wallet.createRandom().connect(ethers.provider));
+  for (const promoWallet of promoWallets) {
+    const fundingTx = await admin.sendTransaction({ to: promoWallet.address, value: E("0.1") });
+    await fundingTx.wait();
+  }
   const promoMin = await launchpad.minimumPromoDevBuyWei();
   const launched = [];
   let paidCurveFees = 0n;
   for (let index = 1; index <= 200; index++) {
-    const signer = users[(index - 1) % users.length];
+    const signer = promoWallets[Math.floor((index - 1) / 2)];
     const promo = index <= 5999;
-    const creator = promoCreators[Math.floor((index - 1) / 2)];
+    const creator = await signer.getAddress();
     const value = promoMin;
     const selectedDexMask = index <= 70 ? 1 : (index <= 140 ? 3 : 7);
     const tx = await launchpad.connect(signer).createTokenForWithDexMask(
