@@ -10,6 +10,7 @@ async function main(){
  const deploymentBalanceBefore=await ethers.provider.getBalance(deployer.address);
  const local=["hardhat","localhost"].includes(hre.network.name)&&currentChainId!==56n;
  let wbnb,usdt,usdc,pancake,biswap,feed;
+ if(currentChainId===56n&&!env.NANO_ADMIN_PROFIT_WALLET)throw new Error("NANO_ADMIN_PROFIT_WALLET is required for BSC mainnet ownership handoff");
  const admin=env.NANO_ADMIN_PROFIT_WALLET?ethers.getAddress(env.NANO_ADMIN_PROFIT_WALLET):deployer.address;
  if(local){
   wbnb=(await deploy("MockWBNB")).target;
