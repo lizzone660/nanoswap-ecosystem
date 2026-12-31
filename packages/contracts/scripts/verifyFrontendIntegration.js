@@ -4,8 +4,11 @@ const { ethers } = require("hardhat");
 const root = path.resolve(__dirname, "..");
 const websiteRoot = process.env.NANOSWAP_WEBSITE_DIR;
 const adminRoot = process.env.NANOSWAP_ADMIN_DASHBOARD_DIR;
+const abiOnly = process.argv.includes("--abi-only");
+let addressMappings = 0;
 const fail = (m) => { console.error("FRONTEND_INTEGRATION_FAILED " + m); process.exit(1); };
 if (!websiteRoot || !adminRoot) fail("NANOSWAP_WEBSITE_DIR and NANOSWAP_ADMIN_DASHBOARD_DIR are required");
+if (!abiOnly) {
 const readJson = (p) => { try { return JSON.parse(fs.readFileSync(p, "utf8")); } catch (e) { fail(`${p}: ${e.message}`); } };
 const deployment = readJson(path.join(root, "deployments/unified-deployment-manifest.json"));
 if (Number(deployment.chainId) !== 56 || deployment.localMocks) fail("expected a non-mock BSC chainId 56 deployment manifest");
@@ -41,6 +44,8 @@ const adminChecks = [
   ["v3.singletonPool", admin.v3.singletonPool, deployment.v3.singletonPool], ["v3.derivatives", admin.v3.derivativesAndIntents, deployment.v3.derivativesAndIntents],
   ["v3.yield", admin.v3.yieldAndSocialEngine, deployment.v3.yieldAndSocialEngine]
 ];
+addressMappings = webChecks.length + adminChecks.length;
+}
 for (const [label, a, b] of adminChecks) same(`admin.${label}`, a, b);
 
 const artifactsRoot = path.join(root, "artifacts/contracts");
@@ -69,7 +74,7 @@ const contractMap = {
   NANO_SOCIALFI_V2_ABI: "NanoSocialFiV2", NANO_COMMERCE_V2_ABI: "NanoCommerceB2BV2", NANO_V3_SINGLETON_POOL_ABI: "NanoV3SingletonPool",
   NANO_V3_YIELD_ENGINE_ABI: "NanoV3YieldAndSocialEngine", NANO_V3_DERIVATIVES_ABI: "NanoV3DerivativesAndIntents", NANO_V3_YIELD_ADAPTER_ABI: "NanoV3YieldAdapter",
   NANO_DEX_ROUTER_ABI: "NanoDexRouter", NANO_DEX_FACTORY_ABI: "NanoDexFactory", NANO_DEX_PAIR_ABI: "NanoDexPair", NANO_LAUNCHPAD_ABI: "NanoLaunchpad",
-  NANO_CURVE_TOKEN_ABI: "NanoCurveToken", NANO_BONDING_CURVE_ABI: "NanoBondingCurve", NANO_CREATOR_SUITE_ABI: "NanoCreatorSuite"
+  NANO_CURVE_TOKEN_ABI: "NanoCurveToken", NANO_BONDING_CURVE_ABI: "NanoBondingCurve", NANO_CREATOR_SUITE_ABI: "NanoCreatorSuite", NANO_MM_VAULT_ABI: "NanoMMVault"
 };
 let abiFiles = 0, abiArrays = 0, functions = 0;
 for (const [label, base] of [["website", websiteRoot], ["admin", adminRoot]]) {
@@ -99,4 +104,4 @@ for (const [label, base] of [["website", websiteRoot], ["admin", adminRoot]]) {
   }
 }
 if (abiArrays === 0 || functions === 0) fail("no frontend ABI declarations were inspected");
-console.log(`FRONTEND_INTEGRATION_OK website+admin addressMappings=${webChecks.length + adminChecks.length} abiFiles=${abiFiles} abiArrays=${abiArrays} functionSelectors=${functions} compiledArtifacts=${artifactByName.size}`);
+console.log(abiOnly ? `FRONTEND_ABI_ONLY_OK website+admin abiFiles=${abiFiles} abiArrays=${abiArrays} functionSelectors=${functions} compiledArtifacts=${artifactByName.size}` : `FRONTEND_INTEGRATION_OK website+admin addressMappings=${addressMappings} abiFiles=${abiFiles} abiArrays=${abiArrays} functionSelectors=${functions} compiledArtifacts=${artifactByName.size}`);
