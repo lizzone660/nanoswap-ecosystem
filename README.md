@@ -28,3 +28,5 @@ Retain upstream notices and license texts. Review compatibility before combining
 ## Cross-repository frontend dependency baseline
 
 The NanoSwap website aligns `esbuild` to `^0.28.0` for compatibility with Vite 8.4.x. Frontend trading-panel and on-chain chart work must be independently verified before any production GO decision.
+
+The integrated CI workflow checks out the website at `NanoSwap-website`; `NANOSWAP_WEBSITE_DIR` must resolve to that exact checkout path. Website wallet activity, created tokens, order state, watchlists and slippage preferences are isolated by chain ID and lower-cased wallet address.
