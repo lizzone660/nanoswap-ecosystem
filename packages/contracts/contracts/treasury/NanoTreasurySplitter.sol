@@ -235,8 +235,13 @@ contract NanoTreasurySplitter is Ownable, ReentrancyGuard {
             emit AutoSeedFeeAllocated(received,seedShare,keeperShare,standardShare,autoSeedAccumulatorWbnb);
             emit LedgerCredited(source,asset,amount,received,0,0);
         } else {
-            _flushAutoSeedRemainder();
+            uint256 excessAccumulator = autoSeedAccumulatorWbnb - targetSeedWbnb;
+            autoSeedAccumulatorWbnb = targetSeedWbnb;
+            _executeAutoSeedBatches(price);
+            if (!_autoSeedActive()) _flushAutoSeedRemainder();
+            if (excessAccumulator > 0) _creditStandardWbnb(address(this),wbnb,excessAccumulator,excessAccumulator);
             _creditStandardWbnb(source,asset,amount,received);
+            emit AutoSeedFeeAllocated(received,0,0,received,autoSeedAccumulatorWbnb);
         }
     }
 
