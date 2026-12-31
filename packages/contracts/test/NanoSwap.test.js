@@ -26,7 +26,7 @@ describe("NanoSwap Milestone 2",function(){
   await l.setTokenDeployer(await curveTokenDeployer0.getAddress());
   expect(await l.PROMO_COUNT()).eq(500n);expect(await l.curveFeeBpsForIndex(500)).eq(0);expect(await l.curveFeeBpsForIndex(501)).eq(25);
   expect(await l.migrationFeeUsdE8ForIndex(50)).eq(5000000000n);expect(await l.migrationFeeUsdE8ForIndex(51)).eq(5000000000n);
-  const v=await l.minimumDevBuyWei(),promo=await l.minimumPromoDevBuyWei();expect(v).eq(E("0.0005"));expect(promo).eq(0n);await expect(l.connect(bob).createToken("Invalid Deposit","LOW",E("1000000000"),0,0,0,{value:1n})).revertedWith("PROMO_NO_INITIAL_BUY");await l.connect(alice).createToken("One","ONE",E("1000000000"),0,0,0);await l.connect(alice).createToken("Two","TWO",E("1000000000"),0,0,0);
+  const v=await l.minimumDevBuyWei(),promo=await l.minimumPromoDevBuyWei();expect(v).eq(E("0.005"));expect(promo).eq(0n);await expect(l.connect(bob).createToken("Invalid Deposit","LOW",E("1000000000"),0,0,0,{value:1n})).revertedWith("PROMO_NO_INITIAL_BUY");await l.connect(alice).createToken("One","ONE",E("1000000000"),0,0,0);await l.connect(alice).createToken("Two","TWO",E("1000000000"),0,0,0);
   await expect(l.connect(alice).createToken("Three","THR",E("1000000"),0,0,0,{value:v})).revertedWith("FREE_LIMIT");
   await l.pause();await expect(l.connect(bob).createToken("Paused","P","1000000",0,0,0,{value:v})).reverted;
  });
@@ -49,7 +49,7 @@ describe("NanoSwap Milestone 2",function(){
   const l=await deployMock("NanoLaunchpad",sink,await feed.getAddress(),[await a0.getAddress(),await a1.getAddress(),await a2.getAddress()]);
   const curveTokenDeployer1 = await deployMock("NanoCurveTokenDeployer");
   await l.setTokenDeployer(await curveTokenDeployer1.getAddress());
-  await ethers.provider.send("hardhat_setStorageAt",[await l.getAddress(),ethers.toBeHex(0,32),ethers.toBeHex(500,32)]);await ethers.provider.send("evm_mine",[]);expect(await l.totalCreated()).eq(500n);expect(await l.minimumDevBuyWei()).eq(E("0.005"));const before=await ethers.provider.getBalance(sink);const tx=await l.createToken("Graduate","GRD",E("1000000000"),0,0,0,{value:E("24.2")});const receipt=await tx.wait();
+  await ethers.provider.send("hardhat_setStorageAt",[await l.getAddress(),ethers.toBeHex(3,32),ethers.toBeHex(500,32)]);await ethers.provider.send("evm_mine",[]);expect(await l.totalCreated()).eq(500n);expect(await l.minimumDevBuyWei()).eq(E("0.005"));const before=await ethers.provider.getBalance(sink);const tx=await l.createToken("Graduate","GRD",E("1000000000"),0,0,0,{value:E("24.2")});const receipt=await tx.wait();
   const event=receipt.logs.map(x=>{try{return l.interface.parseLog(x)}catch{return null}}).find(x=>x&&x.name==="CurveCreated");const curve=await ethers.getContractAt("NanoBondingCurve",event.args.curve);const token=await ethers.getContractAt("NanoCurveToken",event.args.token);
   expect(await curve.graduated()).eq(true);expect(await token.balanceOf(await curve.getAddress())).eq(0);
   const p=await ethers.getContractAt("NanoDexPair",await f.getPair(await token.getAddress(),await wb.getAddress()));expect(await p.balanceOf(DEAD)).gt(0);
