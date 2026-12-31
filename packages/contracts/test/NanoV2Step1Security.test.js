@@ -155,10 +155,18 @@ describe("NanoSwap V2 Step 1 — permanent anti-dump and execution protections",
   it("sells permanent $2,500 source licenses and renewable $1,999/30-day bot subscriptions at Chainlink BNB/USD rates", async function () {
     const feed = await deploy("MockPriceFeed", 8, 200_000_000_000n); // $2,000 per BNB
     const sink = await deploy("MockFeeSink");
-    const launchpad = await deploy("NanoLaunchpad", await sink.getAddress(), await feed.getAddress(), [owner.address, owner.address, owner.address]);
-  const curveTokenDeployer0 = await deploy("NanoCurveTokenDeployer");
-  await launchpad.setTokenDeployer(await curveTokenDeployer0.getAddress());
-    const suite = await deploy("NanoCreatorSuite", await launchpad.getAddress(), await sink.getAddress());
+    const wbnb = await deploy("MockWBNB");
+    const usdt = await deploy("MockERC20", "USDT", "USDT", 18);
+    const nano = await deploy("MockERC20", "NANO", "NANO", 18);
+    const treasuryRouter = await deploy("MockTreasuryRouter", await wbnb.getAddress());
+    await treasuryRouter.setQuote(E("2000"), E("2000"));
+    const splitter = await deploy("NanoTreasurySplitter", treasury.address, await nano.getAddress(), await usdt.getAddress());
+    await splitter.configureSettlement(await wbnb.getAddress(), await treasuryRouter.getAddress(), await feed.getAddress(), 100, 86400);
+    await splitter.configureBuckets(owner.address, alice.address, bob.address, carol.address);
+    const launchpad = await deploy("NanoLaunchpad", await splitter.getAddress(), await feed.getAddress(), [owner.address, owner.address, owner.address]);
+    const curveTokenDeployer0 = await deploy("NanoCurveTokenDeployer");
+    await launchpad.setTokenDeployer(await curveTokenDeployer0.getAddress());
+    const suite = await deploy("NanoCreatorSuite", await launchpad.getAddress(), await splitter.getAddress());
     const lifetimeFee = await suite.feeInWei(2500n * 10n ** 8n);
     const monthlyFee = await suite.feeInWei(1999n * 10n ** 8n);
     expect(lifetimeFee).eq(E("1.25"));
@@ -177,6 +185,9 @@ describe("NanoSwap V2 Step 1 — permanent anti-dump and execution protections",
     expect(await suite.isBotSubscriptionActive(bob.address)).eq(false);
     await suite.connect(bob).subscribeMonthlyBot(1, { value: monthlyFee });
     expect(await suite.isBotSubscriptionActive(bob.address)).eq(true);
-    expect(await ethers.provider.getBalance(await sink.getAddress())).eq(lifetimeFee + monthlyFee * 3n);
+    const devShare = (lifetimeFee + monthlyFee * 3n) / 2n;
+    expect(await splitter.devAccruedWbnb()).eq(devShare);
+    expect(await splitter.ecosystemAccruedWbnb()).eq(0n);
+    expect(await wbnb.balanceOf(await splitter.getAddress())).eq(devShare);
   });
 });
