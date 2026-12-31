@@ -39,6 +39,10 @@ describe("NanoLaunchpad promotional anti-snipe protections", function () {
     await expect(nextLaunch.connect(buyer).createToken("Free Promo", "FREE", E("1000000000"), 0, 0, 200, { value: 1n })).revertedWith("PROMO_NO_INITIAL_BUY");
   });
 
+  it("blocks third-party createTokenFor calls before creator-suite authorization", async function () {
+    await expect(launch.connect(buyer).createTokenFor(creator.address,"Spoofed","SPF",E("1000000000"),0,0,200)).revertedWith("CREATOR_SUITE_ONLY");
+  });
+
   it("reverts a contract sniper that buys and sells in the same block", async function () {
     const sniper = await deploy("NanoCurveSniperHarness");
     await expect(sniper.buyAndDump(await curve.getAddress(), await token.getAddress(), { value: E("0.0005") })).revertedWith("SAME_BLOCK_DUMP");
