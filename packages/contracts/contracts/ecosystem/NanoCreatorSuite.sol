@@ -8,13 +8,12 @@ import "@openzeppelin/contracts/utils/math/Math.sol";
 interface INanoLaunchpadBatch { function createTokenFor(address,string calldata,string calldata,uint256,uint16,uint16,uint16) external payable returns(address,address); function priceFeed() external view returns(address); }
 interface INanoCreatorTreasurySplitter { function adminProfitWallet() external view returns(address); }
 interface INanoCreatorLicenseVault { function setStrategyLicense(address user,address token,uint8 licensedTier,uint64 expiresAt) external; }
-interface INanoCreatorLicenseVault { function setStrategyLicense(address user,address token,uint8 licensedTier,uint64 expiresAt) external; }
 interface INanoCurveBuy { function buyFor(address,uint256) external payable; }
 interface IOwnableToken { function owner() external view returns(address); function renounceOwnership() external; }
 interface ICreatorPriceFeed { function latestRoundData() external view returns(uint80,int256,uint256,uint256,uint80); function decimals() external view returns(uint8); }
 contract NanoCreatorSuite is Ownable,ReentrancyGuard {
  using SafeERC20 for IERC20;
- address public immutable treasury; INanoLaunchpadBatch public launchpad; address public nanoMMVault; address public nanoMMVault;
+ address public immutable treasury; INanoLaunchpadBatch public launchpad; address public nanoMMVault;
  address public constant DEAD=0x000000000000000000000000000000000000dEaD;
  uint256 public launchFeeUsdE8=200_000_000; uint256 public airdropFeeUsdE8=150_000_000; uint256 public lockFeeUsdE8=300_000_000; uint256 public burnFeeUsdE8=200_000_000; uint256 public renounceFeeUsdE8=50_000_000;
  uint256 public nextLockId=1;
@@ -30,8 +29,6 @@ contract NanoCreatorSuite is Ownable,ReentrancyGuard {
  event Airdrop(address indexed sender,address indexed token,uint256 recipients,uint256 total);
  event FeePaid(address indexed payer,uint256 indexed usdE8,uint256 bnbWei);
  event BotLifetimeLicensePurchased(address indexed user,uint256 bnbWei);
- event NanoMMVaultSet(address indexed vault);
- event BotStrategyLicensed(address indexed user,address indexed token,uint8 licensedTier);
  event NanoMMVaultSet(address indexed vault);
  event BotStrategyLicensed(address indexed user,address indexed token,uint8 licensedTier);
  event BotSubscriptionRenewed(address indexed user,uint256 months,uint64 expiry,uint256 bnbWei);
@@ -56,13 +53,6 @@ contract NanoCreatorSuite is Ownable,ReentrancyGuard {
   uint256 excess=msg.value-fee;if(excess>0){(bool refunded,)=payable(msg.sender).call{value:excess}("");require(refunded,"REFUND");}emit BotSubscriptionRenewed(msg.sender,months_,uint64(expiry),fee);
  }
  function isBotSubscriptionActive(address user) external view returns(bool){return botSubscriptionExpiry[user]>block.timestamp;}
- function isStrategyLicenseActive(address user) external view returns(bool){return hasLifetimeBotLicense[user]||botSubscriptionExpiry[user]>block.timestamp;}
- function setNanoMMVault(address vault) external onlyOwner { require(nanoMMVault==address(0)&&vault.code.length>0,"VAULT");nanoMMVault=vault;emit NanoMMVaultSet(vault); }
- function registerBotStrategy(address token) external {
-  require(nanoMMVault.code.length>0,"VAULT_PENDING");require(token!=address(0)&&token.code.length>0,"TOKEN");
-  uint8 tier=hasLifetimeBotLicense[msg.sender]?2:(botSubscriptionExpiry[msg.sender]>block.timestamp?1:0);
-  require(tier>0,"LICENSE_REQUIRED");INanoCreatorLicenseVault(nanoMMVault).setStrategyLicense(msg.sender,token,tier,tier==1?botSubscriptionExpiry[msg.sender]:0);emit BotStrategyLicensed(msg.sender,token,tier);
- }
  function isStrategyLicenseActive(address user) external view returns(bool){return hasLifetimeBotLicense[user]||botSubscriptionExpiry[user]>block.timestamp;}
  function launchBundledToken(string calldata n,string calldata s,uint256 supply,uint16 buyTax,uint16 sellTax,uint16 maxWalletBps,address[] calldata wallets,uint256[] calldata buys,uint256 minTokens) external payable nonReentrant returns(address token,address curve){
  require(wallets.length>0&&wallets.length<=5&&wallets.length==buys.length,"WALLETS");uint256 fee=_collect(launchFeeUsdE8);uint256 total;
