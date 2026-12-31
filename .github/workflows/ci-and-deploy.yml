@@ -50,6 +50,7 @@ jobs:
       - name: Validate deployment, widget and bot source syntax
         run: |
           node --check scripts/deployAll.js
+          node --check scripts/preflightDeployment.js
           node --check scripts/exportDeploymentArtifacts.js
           node --check scripts/simulate24h.js
           node --check ../global-bridge/GLOBAL_AND_ASIA_LISTING_AUTOMATOR.js
