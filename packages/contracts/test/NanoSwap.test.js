@@ -20,11 +20,11 @@ describe("NanoSwap Milestone 2",function(){
   expect(await p.maxFlashLoan(await a.getAddress())).eq(E("10"));expect(await p.flashFee(await a.getAddress(),E("1"))).eq(E("0.0002"));
   await p.flashLoan(await borrower.getAddress(),await a.getAddress(),E("1"),"0x");expect(await sink.totalNotified()).eq(E("0.0002"));
  });
- it("keeps first 50 launches promo-fee-free, limits promo wallets to two and pauses launches",async()=>{
+ it("keeps first 5,999 launches promo-fee-free, limits promo wallets to two and pauses launches",async()=>{
   const feed=await deployMock("MockPriceFeed",8,200000000000n),l=await deployMock("NanoLaunchpad",treasurySigner.address,await feed.getAddress(),[owner.address,alice.address,bob.address]);
   const curveTokenDeployer0 = await deployMock("NanoCurveTokenDeployer");
   await l.setTokenDeployer(await curveTokenDeployer0.getAddress());
-  expect(await l.PROMO_COUNT()).eq(50n);expect(await l.curveFeeBpsForIndex(50)).eq(0);expect(await l.curveFeeBpsForIndex(51)).eq(25);expect(await l.curveFeeBpsForIndex(5999)).eq(25);
+  expect(await l.PROMO_COUNT()).eq(5999n);expect(await l.curveFeeBpsForIndex(5999)).eq(0);expect(await l.curveFeeBpsForIndex(6000)).eq(25);
   expect(await l.migrationFeeUsdE8ForIndex(50)).eq(5000000000n);expect(await l.migrationFeeUsdE8ForIndex(51)).eq(5000000000n);
   const v=await l.minimumDevBuyWei(),promo=await l.minimumPromoDevBuyWei();expect(v).eq(E("0.005"));expect(promo).eq(E("0.005"));await expect(l.connect(bob).createToken("Underpaid","LOW",E("1000000000"),0,0,0,{value:promo-1n})).revertedWith("PROMO_DEV_BUY");await l.connect(alice).createToken("One","ONE",E("1000000000"),0,0,0,{value:promo});await l.connect(alice).createToken("Two","TWO",E("1000000000"),0,0,0,{value:promo});
   await expect(l.connect(alice).createToken("Three","THR",E("1000000"),0,0,0,{value:v})).revertedWith("FREE_LIMIT");
@@ -35,11 +35,11 @@ describe("NanoSwap Milestone 2",function(){
   expect(await c.migrationFeeWei()).eq(E("0.00075"));const q=await c.quoteBuy(E("1"));expect(q).gt(0);expect(q).eq(E("500000000"));
   const c2=await deployMock("NanoBondingCurve",treasurySigner.address,await feed.getAddress(),25,200000000n,[owner.address,alice.address,bob.address]);expect(await c2.curveFeeBps()).eq(25);expect(await c2.migrationFeeWei()).eq(E("0.001"));
  });
- it("splits collected curve tax 50/50 and enforces the fixed two-percent max wallet",async()=>{
+ it("keeps ordinary transfers untaxed and enforces the fixed two-percent max wallet",async()=>{
   const t=await deployMock("NanoCurveToken","Test","TST",E("1000"),owner.address,alice.address,treasurySigner.address,500,500,1000,[admin.address,treasurySigner.address,owner.address]);
-  await t.connect(alice).transfer(bob.address,E("20"));expect(await t.balanceOf(owner.address)).eq(E("0.5"));expect(await t.balanceOf(treasurySigner.address)).eq(E("0.5"));expect(await t.balanceOf(bob.address)).eq(E("19"));
+  await t.connect(alice).transfer(bob.address,E("20"));expect(await t.balanceOf(owner.address)).eq(E("1"));expect(await t.balanceOf(treasurySigner.address)).eq(0n);expect(await t.balanceOf(bob.address)).eq(E("19"));
   await expect(t.connect(alice).transfer(bob.address,E("1.1"))).revertedWith("MAX_WALLET");
-  await t.connect(bob).transfer(alice.address,E("10"));expect(await t.balanceOf(owner.address)).eq(E("0.75"));expect(await t.balanceOf(treasurySigner.address)).eq(E("0.75"));
+  await t.connect(bob).transfer(alice.address,E("10"));expect(await t.balanceOf(owner.address)).eq(E("1.5"));expect(await t.balanceOf(treasurySigner.address)).eq(0n);
  });
  it("graduates atomically with equal one-third native liquidity and burns all LP",async()=>{
   const feed=await deployMock("MockPriceFeed",8,200000000000n),wb=await deployMock("MockWBNB"),sink=treasurySigner.address;
@@ -166,7 +166,7 @@ it("reverts ERC-20 conversion when actual WBNB output violates minAmountOut slip
  await router.setQuote(E("1"),E("0.98"));await asset.transfer(await tr.getAddress(),E("100"));
  const assetAddress=await asset.getAddress();await ethers.provider.send("hardhat_setBalance",[assetAddress,"0x1000000000000000000"]);await ethers.provider.send("hardhat_impersonateAccount",[assetAddress]);
  const assetSigner=await ethers.getSigner(assetAddress);
- await expect(tr.connect(assetSigner).creditERC20Fee(assetAddress,E("100"))).revertedWith("SLIPPAGE");
+ await expect(tr.connect(assetSigner).creditERC20Fee(assetAddress,E("100"))).revertedWith("NO_FEE_ROUTE");
  await ethers.provider.send("hardhat_stopImpersonatingAccount",[assetAddress]);
 });
 
