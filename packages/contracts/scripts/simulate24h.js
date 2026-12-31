@@ -110,19 +110,17 @@ async function main() {
   const nanoTreasuryAfterTrades = await nano.balanceOf(d.treasury);
   let canonicalNANOProtocolTax = nanoTreasuryAfterTrades - nanoTreasuryBeforeTrades;
 
-  // The protocol allows two promo launches per creator. Use 25 creator identities,
-  // while all launch transactions are signed by the same 20 Hardhat accounts.
-  const promoCreators = Array.from({ length: 25 }, () => ethers.Wallet.createRandom().address);
+  // The deployed protocol grants 5,999 promotional launches, capped at two per creator.
+  // This 200-launch simulation therefore uses 100 distinct creator identities twice each.
+  const promoCreators = Array.from({ length: 100 }, () => ethers.Wallet.createRandom().address);
   const promoMin = await launchpad.minimumPromoDevBuyWei();
-  const paidMin = await launchpad.minimumDevBuyWei();
   const launched = [];
   let paidCurveFees = 0n;
   for (let index = 1; index <= 200; index++) {
     const signer = users[(index - 1) % users.length];
-    const promo = index <= 50;
-    const creator = promo ? promoCreators[Math.floor((index - 1) / 2)] : await signer.getAddress();
-    const value = promo ? promoMin : paidMin;
-    if (!promo) paidCurveFees += value * 25n / 10000n;
+    const promo = index <= 5999;
+    const creator = promoCreators[Math.floor((index - 1) / 2)];
+    const value = promoMin;
     const selectedDexMask = index <= 70 ? 1 : (index <= 140 ? 3 : 7);
     const tx = await launchpad.connect(signer).createTokenForWithDexMask(
       creator, "NanoSim " + index, "NS" + index, E("1000000000"), 100, 100, 0, selectedDexMask,
@@ -693,7 +691,7 @@ async function main() {
   console.log("Duration: 24 simulated hours; transaction signers: 20");
   console.log("Total WBNB-denominated V1 pair volume:", ethers.formatEther(totalWbnbVolume), "WBNB; swaps:", wbnbPairSwapCount);
   console.log("V1 total pair fees (WBNB-equivalent; includes token-input sells):", ethers.formatEther(v1FeesWbnb), "WBNB");
-  console.log("Public launches:", (await launchpad.totalCreated()).toString(), "(50 promo / 150 paid)");
+  console.log("Public launches:", (await launchpad.totalCreated()).toString(), "(200 promo / 0 paid; 100 creators used twice each)");
   console.log("All public curve fees (Bought receipt events):", ethers.formatEther(paidCurveFees), "BNB");
   console.log("All public migration fees (Graduated receipt events):", ethers.formatEther(paidMigrationFees), "BNB ($7,500 at local $2,000/BNB oracle)");
   const canonicalDeveloperBnb = E("35000") * E("1") / oraclePriceE18;
