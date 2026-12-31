@@ -35,9 +35,13 @@ contract MockAsiaRouter {
 
 contract MockMigrationReserveToken is ERC20 {
     bool public burnCompleted = false;
-    constructor() ERC20("Mock NANO", "NANO") { _mint(msg.sender, 100_000_000_000 ether); }
+    address public immutable deployer;
+    bool public controllerInitialized;
+    constructor() ERC20("Mock NANO", "NANO") { deployer=msg.sender; _mint(msg.sender, 100_000_000_000 ether); }
     function initializeController(address controller) external {
-        _transfer(msg.sender, controller, 95_000_000_000 ether);
+        require(msg.sender==deployer && !controllerInitialized && controller.code.length>0,"DEPLOYER_ONLY");
+        controllerInitialized=true;
+        _transfer(deployer, controller, 95_000_000_000 ether);
         (bool ok,) = controller.call(abi.encodeWithSignature("initializeReserves()"));
         require(ok, "RESERVE_INITIALIZATION");
     }
