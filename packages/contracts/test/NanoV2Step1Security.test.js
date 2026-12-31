@@ -14,35 +14,14 @@ describe("NanoSwap V2 Step 1 — permanent anti-dump and execution protections",
     [owner, treasury, controller, alice, bob, carol] = await ethers.getSigners();
   });
 
-  it("executes a master-signed EIP-712 rebalance for an ephemeral keeper without an on-chain keeper whitelist", async function () {
+  it("does not expose the legacy master-signed shared-vault rebalance", async function () {
     const token = await deploy("MockERC20", "Asset", "AST", 18);
     const wbnb = await deploy("MockWBNB");
     const sink = await deploy("MockFeeSink");
-    const factory = await deploy("NanoDexFactory", await sink.getAddress());
-    const router = await deploy("NanoDexRouter", await factory.getAddress(), await wbnb.getAddress());
-    await token.approve(await router.getAddress(), E("1000"));
-    await wbnb.deposit({ value: E("10") });
-    await wbnb.approve(await router.getAddress(), E("10"));
-    await router.addLiquidity(await wbnb.getAddress(), await token.getAddress(), E("10"), E("1000"), owner.address);
+    const router = await deploy("MockArbitrageRouter");
     const vault = await deploy("NanoMMVault", await sink.getAddress(), await token.getAddress(), await wbnb.getAddress(), await router.getAddress(), await router.getAddress(), await router.getAddress());
-    await wbnb.deposit({ value: E("1") });
-    await wbnb.transfer(await vault.getAddress(), E("1"));
-    const nonce = 0n;
-    const block = await ethers.provider.getBlock("latest");
-    const deadline = BigInt(block.timestamp + 120);
-    const domain = { name: "NanoMMVault", version: "1", chainId: (await ethers.provider.getNetwork()).chainId, verifyingContract: await vault.getAddress() };
-    const types = { Rebalance: [
-      { name: "keeper", type: "address" }, { name: "router", type: "address" },
-      { name: "tokenIn", type: "address" }, { name: "tokenOut", type: "address" },
-      { name: "amountIn", type: "uint256" }, { name: "minOut", type: "uint256" },
-      { name: "deadline", type: "uint256" }, { name: "nonce", type: "uint256" }
-    ]};
-    const value = { keeper: alice.address, router: await router.getAddress(), tokenIn: await wbnb.getAddress(), tokenOut: await token.getAddress(), amountIn: E("1"), minOut: 1n, deadline, nonce };
-    const signature = await owner.signTypedData(domain, types, value);
-    await vault.connect(alice).executeSignedRebalance(alice.address, value.router, value.tokenIn, value.tokenOut, value.amountIn, value.minOut, deadline, nonce, signature);
-    expect(await vault.keeperNonces(alice.address)).eq(1n);
-    expect(await token.balanceOf(await vault.getAddress())).gt(0n);
-    await expect(vault.connect(alice).executeSignedRebalance(alice.address, value.router, value.tokenIn, value.tokenOut, value.amountIn, value.minOut, deadline, nonce, signature)).revertedWith("NONCE");
+    expect(vault.interface.fragments.some(f => f.type === "function" && f.name === "executeSignedRebalance")).eq(false);
+    expect(vault.interface.fragments.some(f => f.type === "function" && f.name === "executeStrategyTrade")).eq(true);
   });
 
   it("routes 30% of the 1% curve fee immediately to NanoMMVault and accumulates only 70% for the developer", async function () {
