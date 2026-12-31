@@ -23,44 +23,18 @@ describe("NanoSwap adversarial security regressions", function () {
     await expect(controller.targetBnbWei()).revertedWith("BAD_BNB_ORACLE");
   });
 
-  it("rejects unauthorized keeper and owner calls and preserves independent per-token WBNB reserves", async function () {
-    const [owner, treasury, keeper, outsider] = await ethers.getSigners();
+  it("removes shared token reserve APIs that could cross-debit customer strategies", async function () {
+    const [owner, treasury] = await ethers.getSigners();
     const wbnb = await deploy("MockWBNB");
-    const tokenA = await deploy("MockERC20", "Asset A", "A", 18);
-    const tokenB = await deploy("MockERC20", "Asset B", "B", 18);
-    const buy = await deploy("MockArbitrageRouter");
-    const sell = await deploy("MockArbitrageRouter");
-    const nanoRouter = await deploy("MockArbitrageRouter");
-    const vault = await deploy("NanoMMVault", treasury.address, await tokenA.getAddress(), await wbnb.getAddress(), await nanoRouter.getAddress(), await buy.getAddress(), await sell.getAddress());
-    await expect(vault.connect(outsider).setKeeper(outsider.address, true)).reverted;
-    await expect(vault.connect(outsider).rebalanceSwap(await buy.getAddress(), await tokenA.getAddress(), await tokenB.getAddress(), 1, 0, (await ethers.provider.getBlock("latest")).timestamp + 60)).revertedWith("KEEPER");
-    await (await wbnb.deposit({ value: E("10") })).wait();
-    await (await wbnb.transfer(await vault.getAddress(), E("10"))).wait();
-    await vault.allocateTokenReserve(await tokenA.getAddress(), E("2"));
-    await vault.allocateTokenReserve(await tokenB.getAddress(), E("3"));
-    expect(await vault.tokenWbnbReserves(await tokenA.getAddress())).eq(E("2"));
-    expect(await vault.tokenWbnbReserves(await tokenB.getAddress())).eq(E("3"));
-    expect(await vault.totalAllocatedWbnb()).eq(E("5"));
-    await expect(vault.allocateTokenReserve(await tokenB.getAddress(), E("6"))).revertedWith("UNALLOCATED_WBNB");
-    expect(await vault.tokenWbnbReserves(await tokenA.getAddress())).eq(E("2"));
-    expect(await vault.tokenWbnbReserves(await tokenB.getAddress())).eq(E("3"));
+    const token = await deploy("MockERC20", "Asset", "AST", 18);
+    const router = await deploy("MockArbitrageRouter");
+    const vault = await deploy("NanoMMVault", treasury.address, await token.getAddress(), await wbnb.getAddress(), await router.getAddress(), await router.getAddress(), await router.getAddress());
+    for (const name of ["rebalanceSwap", "allocateTokenReserve", "executeSignedRebalance", "executeSignedTriDexArbitrage"]) {
+      expect(vault.interface.fragments.some(f => f.type === "function" && f.name === name)).eq(false);
+    }
+    expect(vault.interface.fragments.some(f => f.type === "function" && f.name === "executeStrategyTrade")).eq(true);
   });
 
-  it("blocks a malicious router's nested rebalance call with the reentrancy guard", async function () {
-    const [owner, treasury] = await ethers.getSigners();
-    const tokenA = await deploy("MockERC20", "Asset A", "A", 18);
-    const tokenB = await deploy("MockERC20", "Asset B", "B", 18);
-    const attacker = await deploy("ReentrantMockRouter");
-    const other = await deploy("MockArbitrageRouter");
-    const vault = await deploy("NanoMMVault", treasury.address, await tokenA.getAddress(), await tokenB.getAddress(), await attacker.getAddress(), await other.getAddress(), await other.getAddress());
-    await attacker.setVault(await vault.getAddress());
-    await vault.setKeeper(await attacker.getAddress(), true);
-    await tokenA.transfer(await vault.getAddress(), E("10"));
-    const deadline = (await ethers.provider.getBlock("latest")).timestamp + 120;
-    await vault.rebalanceSwap(await attacker.getAddress(), await tokenA.getAddress(), await tokenB.getAddress(), E("1"), 0, deadline);
-    expect(await attacker.reentryAttempted()).eq(true);
-    expect(await attacker.reentryBlocked()).eq(true);
-  });
   it("uses the configured WBNB/USDT DEX quote as a fallback when Chainlink is zero or stale", async function () {
     const [owner] = await ethers.getSigners();
     const nano = await deploy("MockERC20", "Nano", "NANO", 18);
