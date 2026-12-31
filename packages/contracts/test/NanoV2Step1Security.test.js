@@ -108,6 +108,7 @@ describe("NanoSwap V2 Step 1 — permanent anti-dump and execution protections",
     }
     const bot = await deploy("NanoBotRouter", await router.getAddress(), await sink.getAddress());
     await factory.setTraderExempt(await bot.getAddress(), true);
+    await factory.setPairTraderExempt(await pair.getAddress(), await bot.getAddress(), true);
     expect(await pair.traderExempt(await bot.getAddress())).eq(true);
   });
 
@@ -124,6 +125,7 @@ describe("NanoSwap V2 Step 1 — permanent anti-dump and execution protections",
     await router.addLiquidity(await token.getAddress(), await wbnb.getAddress(), E("1000000"), E("10"), owner.address);
     const bot = await deploy("NanoBotRouter", await router.getAddress(), await sink.getAddress());
     await factory.setTraderExempt(await bot.getAddress(), true);
+    await factory.setPairTraderExempt(await pair.getAddress(), await bot.getAddress(), true);
     await wbnb.deposit({ value: E("1") });
     await wbnb.transfer(alice.address, E("1"));
     await wbnb.connect(alice).approve(await bot.getAddress(), E("1"));
