@@ -5,6 +5,8 @@ import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import "@openzeppelin/contracts/utils/math/Math.sol";
+interface INanoMMStrategyLicenseManager { function isStrategyLicenseActive(address user) external view returns(bool); }
 interface INanoMMRouter {
  function factory() external view returns(address);
  function getAmountsOut(uint256,address[] calldata) external view returns(uint256[] memory);
@@ -26,8 +28,8 @@ contract NanoMMVault is Ownable,ReentrancyGuard {
  bytes32 private constant VERSION_HASH=keccak256("1");
  address public immutable treasury; address public immutable nano; address public immutable wbnb;
  address public immutable nanoRouter; address public immutable pancakeRouter; address public immutable biswapRouter;
- address public keeperSigner; mapping(address=>bool) public keepers;
- struct Strategy { uint256 wbnbBalance; uint256 tokenInventory; uint256 costBasisWbnb; uint256 realizedProfit; bool active; uint8 licensedTier; }
+ address public keeperSigner; address public licenseManager; mapping(address=>bool) public keepers;
+ struct Strategy { uint256 wbnbBalance; uint256 tokenInventory; uint256 costBasisWbnb; uint256 realizedProfit; uint256 purchasedTokenInventory; bool active; uint8 licensedTier; }
  mapping(address=>mapping(address=>Strategy)) public strategies;
  mapping(address=>bool) public licenseManagers; mapping(address=>mapping(address=>uint64)) public strategyLicenseExpiry;
  event StrategyConfigured(address indexed user,address indexed token,uint8 licensedTier,bool active);
@@ -43,7 +45,7 @@ contract NanoMMVault is Ownable,ReentrancyGuard {
  function setKeeper(address k,bool yes) external onlyOwner{require(k!=address(0),"KEEPER");keepers[k]=yes;emit KeeperSet(k,yes);}
  function setKeeperSigner(address s) external onlyOwner{require(s!=address(0),"SIGNER");keeperSigner=s;emit KeeperSignerSet(s);}
  function domainSeparator() public view returns(bytes32){return keccak256(abi.encode(DOMAIN_TYPEHASH,NAME_HASH,VERSION_HASH,block.chainid,address(this)));}
- function setLicenseManager(address manager,bool allowed) external onlyOwner {require(manager!=address(0),"MANAGER");licenseManagers[manager]=allowed;}
+ function setLicenseManager(address manager,bool allowed) external onlyOwner {require(manager!=address(0),"MANAGER");licenseManagers[manager]=allowed;if(allowed)licenseManager=manager;else if(licenseManager==manager)licenseManager=address(0);}
  function setStrategyLicense(address user,address token,uint8 licensedTier) external {
   require(licensedTier==2,"LICENSE_EXPIRY_REQUIRED");
   _setStrategyLicense(user,token,licensedTier,0);
@@ -60,19 +62,22 @@ contract NanoMMVault is Ownable,ReentrancyGuard {
  }
  function _licenseActive(address user,address token,uint8 tier) private view returns(bool){return tier==2||(tier==1&&strategyLicenseExpiry[user][token]>block.timestamp);}
  function configureStrategy(address token,bool active) external {
-  Strategy storage s=strategies[msg.sender][token];require(s.licensedTier>0,"UNLICENSED");require(_licenseActive(msg.sender,token,s.licensedTier),"LICENSE_EXPIRED");s.active=active;
+  Strategy storage s=strategies[msg.sender][token];require(s.licensedTier>0,"UNLICENSED");if(active)require(_licenseActive(msg.sender,token,s.licensedTier),"LICENSE_EXPIRED");s.active=active;
   emit StrategyConfigured(msg.sender,token,s.licensedTier,active);
  }
  function depositStrategy(address token,uint256 wbnbAmount,uint256 tokenAmount) external nonReentrant {
   require(token!=address(0)&&token!=wbnb&&token.code.length>0&&(wbnbAmount>0||tokenAmount>0),"DEPOSIT_ARGS");
   Strategy storage s=strategies[msg.sender][token];require(s.licensedTier>0,"UNLICENSED");
-  if(wbnbAmount>0)IERC20(wbnb).safeTransferFrom(msg.sender,address(this),wbnbAmount);
-  if(tokenAmount>0)IERC20(token).safeTransferFrom(msg.sender,address(this),tokenAmount);
-  s.wbnbBalance+=wbnbAmount;s.tokenInventory+=tokenAmount;
-  emit StrategyFunded(msg.sender,token,wbnbAmount,tokenAmount);
+  uint256 receivedWbnb;uint256 receivedToken;
+  if(wbnbAmount>0){uint256 beforeWbnb=IERC20(wbnb).balanceOf(address(this));IERC20(wbnb).safeTransferFrom(msg.sender,address(this),wbnbAmount);receivedWbnb=IERC20(wbnb).balanceOf(address(this))-beforeWbnb;}
+  if(tokenAmount>0){uint256 beforeToken=IERC20(token).balanceOf(address(this));IERC20(token).safeTransferFrom(msg.sender,address(this),tokenAmount);receivedToken=IERC20(token).balanceOf(address(this))-beforeToken;}
+  require(receivedWbnb>0||receivedToken>0,"ZERO_RECEIVED");s.wbnbBalance+=receivedWbnb;s.tokenInventory+=receivedToken;
+  emit StrategyFunded(msg.sender,token,receivedWbnb,receivedToken);
  }
  function withdrawStrategy(address token,uint256 wbnbAmount,uint256 tokenAmount) external nonReentrant {
   Strategy storage s=strategies[msg.sender][token];require(wbnbAmount<=s.wbnbBalance&&tokenAmount<=s.tokenInventory,"STRATEGY_BALANCE");
+  uint256 purchasedWithdrawn=tokenAmount<s.purchasedTokenInventory?tokenAmount:s.purchasedTokenInventory;
+  if(purchasedWithdrawn>0){uint256 basis=s.purchasedTokenInventory==purchasedWithdrawn?s.costBasisWbnb:Math.mulDiv(s.costBasisWbnb,purchasedWithdrawn,s.purchasedTokenInventory);s.purchasedTokenInventory-=purchasedWithdrawn;s.costBasisWbnb-=basis;}
   s.wbnbBalance-=wbnbAmount;s.tokenInventory-=tokenAmount;
   if(wbnbAmount>0)IERC20(wbnb).safeTransfer(msg.sender,wbnbAmount);
   if(tokenAmount>0)IERC20(token).safeTransfer(msg.sender,tokenAmount);
@@ -80,7 +85,7 @@ contract NanoMMVault is Ownable,ReentrancyGuard {
  }
  function executeStrategyTrade(address user,address token,address router,bool buy,uint256 amountIn,uint256 minOut) external onlyKeeper nonReentrant returns(uint256 amountOut) {
   require(user!=address(0)&&token!=address(0)&&token!=wbnb&&_allowedRouter(router)&&amountIn>0,"STRATEGY_TRADE_ARGS");
-  Strategy storage s=strategies[user][token];require(s.active&&s.licensedTier>0,"STRATEGY_INACTIVE");require(_licenseActive(user,token,s.licensedTier),"LICENSE_EXPIRED");
+  Strategy storage s=strategies[user][token];require(s.active&&s.licensedTier>0,"STRATEGY_INACTIVE");require(_licenseActive(user,token,s.licensedTier),"LICENSE_EXPIRED");if(licenseManager!=address(0))require(INanoMMStrategyLicenseManager(licenseManager).isStrategyLicenseActive(user),"LICENSE_EXPIRED");
   address input=buy?wbnb:token;address output=buy?token:wbnb;
   if(buy){require(amountIn<=s.wbnbBalance,"STRATEGY_WBNB");}else{require(amountIn<=s.tokenInventory,"STRATEGY_TOKEN");}
   uint256 beforeOut=IERC20(output).balanceOf(address(this));
@@ -88,8 +93,14 @@ contract NanoMMVault is Ownable,ReentrancyGuard {
   _swapRouter(router,input,output,amountIn,minOut,block.timestamp+300);
   IERC20(input).forceApprove(router,0);
   amountOut=IERC20(output).balanceOf(address(this))-beforeOut;require(amountOut>=minOut,"STRATEGY_MIN_OUT");
-  if(buy){s.wbnbBalance-=amountIn;s.tokenInventory+=amountOut;s.costBasisWbnb+=amountIn;}
-  else{s.tokenInventory-=amountIn;s.wbnbBalance+=amountOut;uint256 basis=amountIn==s.tokenInventory+amountIn? s.costBasisWbnb : (s.costBasisWbnb*amountIn)/(s.tokenInventory+amountIn);s.costBasisWbnb-=basis;if(amountOut>basis)s.realizedProfit+=amountOut-basis;}
+  if(buy){s.wbnbBalance-=amountIn;s.tokenInventory+=amountOut;s.purchasedTokenInventory+=amountOut;s.costBasisWbnb+=amountIn;}
+  else{
+   uint256 purchasedSold=amountIn<s.purchasedTokenInventory?amountIn:s.purchasedTokenInventory;
+   uint256 basis=purchasedSold==0?0:(purchasedSold==s.purchasedTokenInventory?s.costBasisWbnb:Math.mulDiv(s.costBasisWbnb,purchasedSold,s.purchasedTokenInventory));
+   uint256 purchasedProceeds=amountIn==0?0:Math.mulDiv(amountOut,purchasedSold,amountIn);
+   s.tokenInventory-=amountIn;s.purchasedTokenInventory-=purchasedSold;s.costBasisWbnb-=basis;s.wbnbBalance+=amountOut;
+   if(purchasedProceeds>basis)s.realizedProfit+=purchasedProceeds-basis;
+  }
   emit StrategyTrade(user,token,router,buy,amountIn,amountOut,s.realizedProfit);
  }
  function _allowedRouter(address r) private view returns(bool){return r==nanoRouter||r==pancakeRouter||r==biswapRouter;}
