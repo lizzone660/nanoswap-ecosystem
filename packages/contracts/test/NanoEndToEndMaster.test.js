@@ -313,6 +313,7 @@ it("caps swapback at 0.25% of pool reserve and rejects invalid pairs, over-impac
       const curveTokenDeployer1 = await deploy("NanoCurveTokenDeployer");
       await launch.setTokenDeployer(await curveTokenDeployer1.getAddress());
       const suite = await deploy("NanoCreatorSuite", await launch.getAddress(), await splitter.getAddress());
+      await launch.setCreatorSuite(await suite.getAddress());
       const fee = await suite.feeInWei(200000000n);
       const devBuy = await launch.minimumPromoDevBuyWei();
       expect(devBuy).eq(0n);
