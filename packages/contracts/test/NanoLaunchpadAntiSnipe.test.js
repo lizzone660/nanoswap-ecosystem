@@ -29,6 +29,8 @@ describe("NanoLaunchpad promotional anti-snipe protections", function () {
     expect(await launch.PROMO_COUNT()).eq(500n);
     expect(await launch.curveFeeBpsForIndex(500)).eq(0n);
     expect(await launch.curveFeeBpsForIndex(501)).eq(25n);
+    expect(await launch.migrationFeeUsdE8ForIndex(500)).eq(5_000_000_000n);
+    expect(await launch.migrationFeeUsdE8ForIndex(501)).eq(5_000_000_000n);
     expect(await launch.minimumDevBuyWei()).eq(E("0.0005"));
     expect(promoMin).eq(0n);
     const nextLaunch = await deploy("NanoLaunchpad", await launch.treasury(), await launch.priceFeed(), [owner.address, buyer.address, treasury.address]);
