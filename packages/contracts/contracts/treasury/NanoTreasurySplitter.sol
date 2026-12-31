@@ -18,6 +18,8 @@ interface INanoTreasuryRouter {
     function getAmountsOut(uint256 amountIn,address[] calldata path) external view returns (uint256[] memory);
     function swapExactTokensForTokens(uint256 amountIn,uint256 amountOutMin,address[] calldata path,address to,uint256 deadline) external returns (uint256);
 }
+interface INanoTreasuryFeePair { function factory() external view returns(address); function token0() external view returns(address); function token1() external view returns(address); }
+interface INanoTreasuryFeeFactory { function getPair(address,address) external view returns(address); }
 
 contract NanoTreasurySplitter is Ownable, ReentrancyGuard {
     using SafeERC20 for IERC20;
@@ -54,6 +56,8 @@ contract NanoTreasurySplitter is Ownable, ReentrancyGuard {
     uint256 public devAccruedUsdE8;
     uint256 public ecosystemAccruedUsdE8;
     mapping(address => uint256) public pendingFeeAmounts;
+    mapping(address => bool) public feeSources;
+    mapping(address => bool) public feeSourceFactories;
     address[] public feeRouters;
 
     event LedgerCredited(address indexed source,address indexed asset,uint256 amount,uint256 wbnbReceived,uint256 devShare,uint256 ecosystemShare);
@@ -64,6 +68,8 @@ contract NanoTreasurySplitter is Ownable, ReentrancyGuard {
     event FeeAssetQueued(address indexed asset,uint256 amount,uint256 pendingTotal);
     event FeeAssetProcessed(address indexed asset,uint256 amount,uint256 wbnbReceived,address indexed caller);
     event FeeRoutersConfigured(address[] routers);
+    event FeeSourceSet(address indexed source,bool allowed);
+    event FeeSourceFactorySet(address indexed factory,bool allowed);
     event MigrationControllerConfigured(address indexed controller);
     event AutoSeedFeeAllocated(uint256 feeWbnb,uint256 seedWbnb,uint256 keeperWbnb,uint256 standardWbnb,uint256 accumulatedWbnb);
     event AutoSeedExecuted(address indexed recipient,uint256 bnbAmount,uint256 cumulativeUsdE8,uint256 nanoOut);
@@ -94,6 +100,32 @@ contract NanoTreasurySplitter is Ownable, ReentrancyGuard {
             feeRouters.push(routers_[i]);
         }
         emit FeeRoutersConfigured(routers_);
+    }
+
+    function setFeeSource(address source,bool allowed) external onlyOwner {
+        require(source != address(0) && (!allowed || source.code.length > 0),"FEE_SOURCE");
+        feeSources[source] = allowed;
+        emit FeeSourceSet(source,allowed);
+    }
+
+    function setFeeSourceFactory(address factory,bool allowed) external onlyOwner {
+        require(factory != address(0) && (!allowed || factory.code.length > 0),"FEE_FACTORY");
+        feeSourceFactories[factory] = allowed;
+        emit FeeSourceFactorySet(factory,allowed);
+    }
+
+    function _isTrustedFeeSource(address source) private view returns(bool) {
+        if (feeSources[source]) return true;
+        try INanoTreasuryFeePair(source).factory() returns(address factory) {
+            if (!feeSourceFactories[factory]) return false;
+            try INanoTreasuryFeePair(source).token0() returns(address token0) {
+                try INanoTreasuryFeePair(source).token1() returns(address token1) {
+                    try INanoTreasuryFeeFactory(factory).getPair(token0,token1) returns(address registeredPair) {
+                        return registeredPair == source;
+                    } catch { return false; }
+                } catch { return false; }
+            } catch { return false; }
+        } catch { return false; }
     }
 
     function configureBuckets(address mm,address liquidity,address asia,address keeper) external onlyOwner {
@@ -160,9 +192,16 @@ contract NanoTreasurySplitter is Ownable, ReentrancyGuard {
 
     function notifyFee(address asset,uint256 amount) external nonReentrant {
         require(!processingNativeFee,"NATIVE_FEE_REENTRANCY");
-        require(msg.sender.code.length > 0 && amount > 0,"FEE");
-        require(asset == wbnb && IERC20(wbnb).balanceOf(address(this)) >= amount,"WBNB_ONLY");
-        _creditWbnb(msg.sender,asset,amount,amount);
+        require(_isTrustedFeeSource(msg.sender) && asset != address(0) && asset.code.length > 0 && amount > 0,"FEE_SOURCE");
+        if (asset == wbnb) {
+            require(IERC20(wbnb).balanceOf(address(this)) >= amount,"WBNB_ONLY");
+            _creditWbnb(msg.sender,asset,amount,amount);
+        } else {
+            uint256 nextPending = pendingFeeAmounts[asset] + amount;
+            require(IERC20(asset).balanceOf(address(this)) >= nextPending,"FEE_INVENTORY");
+            pendingFeeAmounts[asset] = nextPending;
+            emit FeeAssetQueued(asset,amount,nextPending);
+        }
     }
 
     receive() external payable {
