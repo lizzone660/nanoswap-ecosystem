@@ -8,12 +8,13 @@ import "@openzeppelin/contracts/utils/math/Math.sol";
 interface INanoLaunchpadBatch { function createTokenFor(address,string calldata,string calldata,uint256,uint16,uint16,uint16) external payable returns(address,address); function priceFeed() external view returns(address); }
 interface INanoCreatorTreasurySplitter { function adminProfitWallet() external view returns(address); }
 interface INanoCreatorLicenseVault { function setStrategyLicense(address user,address token,uint8 licensedTier,uint64 expiresAt) external; }
+interface INanoCreatorLicenseVault { function setStrategyLicense(address user,address token,uint8 licensedTier,uint64 expiresAt) external; }
 interface INanoCurveBuy { function buyFor(address,uint256) external payable; }
 interface IOwnableToken { function owner() external view returns(address); function renounceOwnership() external; }
 interface ICreatorPriceFeed { function latestRoundData() external view returns(uint80,int256,uint256,uint256,uint80); function decimals() external view returns(uint8); }
 contract NanoCreatorSuite is Ownable,ReentrancyGuard {
  using SafeERC20 for IERC20;
- address public immutable treasury; INanoLaunchpadBatch public launchpad; address public nanoMMVault;
+ address public immutable treasury; INanoLaunchpadBatch public launchpad; address public nanoMMVault; address public nanoMMVault;
  address public constant DEAD=0x000000000000000000000000000000000000dEaD;
  uint256 public launchFeeUsdE8=200_000_000; uint256 public airdropFeeUsdE8=150_000_000; uint256 public lockFeeUsdE8=300_000_000; uint256 public burnFeeUsdE8=200_000_000; uint256 public renounceFeeUsdE8=50_000_000;
  uint256 public nextLockId=1;
@@ -31,11 +32,19 @@ contract NanoCreatorSuite is Ownable,ReentrancyGuard {
  event BotLifetimeLicensePurchased(address indexed user,uint256 bnbWei);
  event NanoMMVaultSet(address indexed vault);
  event BotStrategyLicensed(address indexed user,address indexed token,uint8 licensedTier);
+ event NanoMMVaultSet(address indexed vault);
+ event BotStrategyLicensed(address indexed user,address indexed token,uint8 licensedTier);
  event BotSubscriptionRenewed(address indexed user,uint256 months,uint64 expiry,uint256 bnbWei);
  constructor(address l,address sink) Ownable(msg.sender){require(l.code.length>0&&sink.code.length>0,"SPLITTER_REQUIRED");require(INanoCreatorTreasurySplitter(sink).adminProfitWallet()!=address(0),"SPLITTER_REQUIRED");launchpad=INanoLaunchpadBatch(l);treasury=sink;}
  function configureFees(uint256 a,uint256 b,uint256 c,uint256 d,uint256 e) external onlyOwner {require(a>0&&b>0&&c>0&&d>0&&e>0,"FEES");launchFeeUsdE8=a;airdropFeeUsdE8=b;lockFeeUsdE8=c;burnFeeUsdE8=d;renounceFeeUsdE8=e;}
  function feeInWei(uint256 usdE8) public view returns(uint256){address feed=launchpad.priceFeed();(uint80 rid,int256 answer,,uint256 updated,uint80 answered)=ICreatorPriceFeed(feed).latestRoundData();require(answer>0&&updated>0&&updated<=block.timestamp&&block.timestamp-updated<=1 days&&answered>=rid,"BAD_ORACLE");uint8 d=ICreatorPriceFeed(feed).decimals();require(d<=18,"FEED_DECIMALS");uint256 priceE18=uint256(answer)*(10**(18-d));return Math.mulDiv(usdE8*1e10,1e18,priceE18);}
  function _collect(uint256 usdE8) private returns(uint256 feeWei){feeWei=feeInWei(usdE8);require(msg.value>=feeWei,"FEE");(bool ok,)=treasury.call{value:feeWei}("");require(ok,"FEE_TRANSFER");emit FeePaid(msg.sender,usdE8,feeWei);}
+ function setNanoMMVault(address vault) external onlyOwner { require(nanoMMVault==address(0)&&vault.code.length>0,"VAULT");nanoMMVault=vault;emit NanoMMVaultSet(vault); }
+ function registerBotStrategy(address token) external {
+  require(nanoMMVault.code.length>0,"VAULT_PENDING");require(token!=address(0)&&token.code.length>0,"TOKEN");
+  uint8 tier=hasLifetimeBotLicense[msg.sender]?2:(botSubscriptionExpiry[msg.sender]>block.timestamp?1:0);
+  require(tier>0,"LICENSE_REQUIRED");INanoCreatorLicenseVault(nanoMMVault).setStrategyLicense(msg.sender,token,tier,tier==1?botSubscriptionExpiry[msg.sender]:0);emit BotStrategyLicensed(msg.sender,token,tier);
+ }
  function purchaseBotSourceLicense() external payable nonReentrant {
   require(!hasLifetimeBotLicense[msg.sender],"LICENSE_EXISTS");uint256 fee=_collect(BOT_LIFETIME_LICENSE_USD_E8);hasLifetimeBotLicense[msg.sender]=true;
   uint256 excess=msg.value-fee;if(excess>0){(bool refunded,)=payable(msg.sender).call{value:excess}("");require(refunded,"REFUND");}emit BotLifetimeLicensePurchased(msg.sender,fee);
@@ -47,6 +56,7 @@ contract NanoCreatorSuite is Ownable,ReentrancyGuard {
   uint256 excess=msg.value-fee;if(excess>0){(bool refunded,)=payable(msg.sender).call{value:excess}("");require(refunded,"REFUND");}emit BotSubscriptionRenewed(msg.sender,months_,uint64(expiry),fee);
  }
  function isBotSubscriptionActive(address user) external view returns(bool){return botSubscriptionExpiry[user]>block.timestamp;}
+ function isStrategyLicenseActive(address user) external view returns(bool){return hasLifetimeBotLicense[user]||botSubscriptionExpiry[user]>block.timestamp;}
  function setNanoMMVault(address vault) external onlyOwner { require(nanoMMVault==address(0)&&vault.code.length>0,"VAULT");nanoMMVault=vault;emit NanoMMVaultSet(vault); }
  function registerBotStrategy(address token) external {
   require(nanoMMVault.code.length>0,"VAULT_PENDING");require(token!=address(0)&&token.code.length>0,"TOKEN");
