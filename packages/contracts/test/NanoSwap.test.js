@@ -46,10 +46,10 @@ describe("NanoSwap Milestone 2",function(){
   const f=await deployMock("NanoDexFactory",sink),f1=await deployMock("NanoDexFactory",sink),f2=await deployMock("NanoDexFactory",sink);
   const r=await deployMock("NanoDexRouter",await f.getAddress(),await wb.getAddress()),r1=await deployMock("NanoDexRouter",await f1.getAddress(),await wb.getAddress()),r2=await deployMock("NanoDexRouter",await f2.getAddress(),await wb.getAddress());
   const A=await ethers.getContractFactory("TriDexRouterAdapter");const a0=await A.deploy(await r.getAddress(),owner.address,await wb.getAddress(),sink,true);const a1=await A.deploy(await r1.getAddress(),owner.address,await wb.getAddress(),sink,true);const a2=await A.deploy(await r2.getAddress(),owner.address,await wb.getAddress(),sink,true);
-  const l=await deployMock("NanoLaunchpad",sink,await feed.getAddress(),[await a0.getAddress(),await a1.getAddress(),await a2.getAddress()]);
+  const l=await deployMock("MockNanoLaunchpad",sink,await feed.getAddress(),[await a0.getAddress(),await a1.getAddress(),await a2.getAddress()]);
   const curveTokenDeployer1 = await deployMock("NanoCurveTokenDeployer");
   await l.setTokenDeployer(await curveTokenDeployer1.getAddress());
-  await ethers.provider.send("hardhat_setStorageAt",[await l.getAddress(),ethers.toBeHex(3,32),ethers.toBeHex(500,32)]);await ethers.provider.send("evm_mine",[]);expect(await l.totalCreated()).eq(500n);expect(await l.minimumDevBuyWei()).eq(E("0.005"));const before=await ethers.provider.getBalance(sink);const tx=await l.createToken("Graduate","GRD",E("1000000000"),0,0,0,{value:E("24.2")});const receipt=await tx.wait();
+  await l.setTotalCreatedForTest(500n);expect(await l.totalCreated()).eq(500n);expect(await l.minimumDevBuyWei()).eq(E("0.005"));const before=await ethers.provider.getBalance(sink);const tx=await l.createToken("Graduate","GRD",E("1000000000"),0,0,0,{value:E("24.2")});const receipt=await tx.wait();
   const event=receipt.logs.map(x=>{try{return l.interface.parseLog(x)}catch{return null}}).find(x=>x&&x.name==="CurveCreated");const curve=await ethers.getContractAt("NanoBondingCurve",event.args.curve);const token=await ethers.getContractAt("NanoCurveToken",event.args.token);
   expect(await curve.graduated()).eq(true);expect(await token.balanceOf(await curve.getAddress())).eq(0);
   const p=await ethers.getContractAt("NanoDexPair",await f.getPair(await token.getAddress(),await wb.getAddress()));expect(await p.balanceOf(DEAD)).gt(0);
