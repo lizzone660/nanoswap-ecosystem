@@ -124,7 +124,7 @@ async function main(){
  await (await nano.setTradingLaunched()).wait();
  const cex=(env.NANO_CEX_HOT_WALLETS||"").split(",").map(x=>x.trim()).filter(Boolean).map(x=>ethers.getAddress(x));if(cex.length)await (await nano.setTaxExemptBatch(cex,true)).wait();
  // Transfer every Ownable control plane to the configured admin wallet only after deployment wiring is complete.
- const ownerManaged=[treasury,nano,aggregator,launchpad,migration,botRouter,creatorSuite,lens,smartOrders,arena,rebateHub,mmVault,defiV2,socialFiV2,commerceB2BV2,v3Pool,v3Derivatives,v3Yield];
+ const ownerManaged=[treasury,nano,aggregator,launchpad,migration,botRouter,creatorSuite,lens,smartOrders,arena,rebateHub,mmVault,defiV2,socialFiV2,commerceB2BV2,v3Pool,v3Derivatives,v3Yield,nanoAdapter,pancakeAdapter,biswapAdapter,v3Adapter];
  for(const contract of ownerManaged)await (await contract.transferOwnership(admin)).wait();
  await (await factory.transferOwnership(admin)).wait();
  for(const contract of ownerManaged)if((await contract.owner()).toLowerCase()!==admin.toLowerCase())throw new Error("Admin ownership handoff mismatch: "+await contract.getAddress());
