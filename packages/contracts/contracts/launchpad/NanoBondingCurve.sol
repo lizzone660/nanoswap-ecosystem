@@ -109,8 +109,8 @@ contract NanoCurveToken is ERC20 {
 }
 contract NanoBondingCurve is Ownable,ReentrancyGuard {
  using SafeERC20 for IERC20;
- uint256 public constant BURN_RESERVE_BPS=100;uint256 public constant BURN_MILESTONE_WEI=0.01 ether;uint256 public constant BURN_MILESTONES=TARGET_RESERVE/BURN_MILESTONE_WEI;
  uint256 public constant BPS=10_000;uint256 public constant VIRTUAL_BNB=1 ether;uint256 public constant VIRTUAL_TOKEN=1_000_000_000 ether;uint256 public constant TARGET_RESERVE=24 ether;
+ uint256 public constant BURN_RESERVE_BPS=100;uint256 public constant BURN_MILESTONE_WEI=0.01 ether;uint256 public constant BURN_MILESTONES=TARGET_RESERVE/BURN_MILESTONE_WEI;
  INanoCurveBurnReserve public immutable burnReserve;uint256 public reserveHighWaterWei;
  address public treasury;address public immutable priceFeed;address public token;uint16 public immutable curveFeeBps;uint256 public immutable migrationFeeUsdE8;
  uint256 public constant IGNITION_WINDOW_BLOCKS=5;uint256 public constant IGNITION_BUY_CAP_BPS=200;
@@ -123,9 +123,9 @@ contract NanoBondingCurve is Ownable,ReentrancyGuard {
  }
  function bindToken(address t,bool promotional_,address creator_) external onlyOwner {
   require(token==address(0)&&t!=address(0)&&creator_!=address(0),"BOUND");token=t;promotionalLaunch=promotional_;launchCreator=creator_;
+  ignitionWalletBuyCap=Math.mulDiv(IERC20(t).totalSupply(),IGNITION_BUY_CAP_BPS,BPS);require(ignitionWalletBuyCap>0,"IGNITION_CAP");
   uint256 reserveTokens=Math.mulDiv(IERC20(t).totalSupply(),BURN_RESERVE_BPS,BPS);require(reserveTokens>0,"BURN_RESERVE_TOO_SMALL");
   INanoCurveTokenBurnHooks(t).setBurnReserve(address(burnReserve));IERC20(t).safeTransfer(address(burnReserve),reserveTokens);burnReserve.initialize(t,reserveTokens);
-  ignitionWalletBuyCap=Math.mulDiv(IERC20(t).totalSupply(),IGNITION_BUY_CAP_BPS,BPS);require(ignitionWalletBuyCap>0,"IGNITION_CAP");
  }
  function setSelectedDexMask(uint8 mask) external onlyOwner {require(!graduated&&mask>0&&mask<=7,"DEX_MASK");selectedDexMask=mask;}
  function quoteBuy(uint256 amount) public view returns(uint256){return Math.mulDiv(virtualTokenReserve,amount,virtualBnbReserve+amount);}
