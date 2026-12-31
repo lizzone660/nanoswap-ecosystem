@@ -113,6 +113,7 @@ contract NanoTreasurySplitter is Ownable, ReentrancyGuard {
     }
 
     function creditERC20Fee(address asset,uint256 amount) external nonReentrant {
+        require(!processingNativeFee,"NATIVE_FEE_REENTRANCY");
         require(msg.sender == asset && asset.code.length > 0 && amount > 0,"TOKEN_ONLY");
         require(asset != wbnb,"USE_WBNB_CREDIT");
         uint256 beforeWbnb = IERC20(wbnb).balanceOf(address(this));
@@ -132,6 +133,7 @@ contract NanoTreasurySplitter is Ownable, ReentrancyGuard {
 
     // Permissionless and callable after the originating DEX swap has completed.
     function processPendingERC20Fees(address asset,uint256 amount) external nonReentrant returns (uint256 received) {
+        require(!processingNativeFee,"NATIVE_FEE_REENTRANCY");
         require(asset != address(0) && asset != wbnb && asset.code.length > 0 && amount > 0,"ASSET");
         require(amount <= pendingFeeAmounts[asset],"PENDING_AMOUNT");
         pendingFeeAmounts[asset] -= amount;
@@ -144,6 +146,7 @@ contract NanoTreasurySplitter is Ownable, ReentrancyGuard {
 
     // Collect a user-approved external BEP-20 fee, swap it to WBNB, and credit the same ledgers.
     function collectExternalERC20Fee(address asset,address payer,uint256 amount,uint256 minWbnb) external nonReentrant returns (uint256 received) {
+        require(!processingNativeFee,"NATIVE_FEE_REENTRANCY");
         require(asset != address(0) && asset != wbnb && asset.code.length > 0 && payer != address(0) && amount > 0 && minWbnb > 0,"EXTERNAL_FEE");
         IERC20(asset).safeTransferFrom(payer,address(this),amount);
         uint256 beforeWbnb = IERC20(wbnb).balanceOf(address(this));
@@ -155,6 +158,7 @@ contract NanoTreasurySplitter is Ownable, ReentrancyGuard {
     }
 
     function notifyFee(address asset,uint256 amount) external nonReentrant {
+        require(!processingNativeFee,"NATIVE_FEE_REENTRANCY");
         require(msg.sender.code.length > 0 && amount > 0,"FEE");
         require(asset == wbnb && IERC20(wbnb).balanceOf(address(this)) >= amount,"WBNB_ONLY");
         _creditWbnb(msg.sender,asset,amount,amount);
@@ -320,6 +324,7 @@ contract NanoTreasurySplitter is Ownable, ReentrancyGuard {
     }
 
     function checkAndSweep() external nonReentrant {
+        require(!processingNativeFee,"NATIVE_FEE_REENTRANCY");
         (uint256 price,) = _bnbUsdE8();
         devAccruedUsdE8 = _valueUsdE8(devAccruedWbnb,price);
         ecosystemAccruedUsdE8 = _valueUsdE8(ecosystemAccruedWbnb,price);
@@ -328,6 +333,7 @@ contract NanoTreasurySplitter is Ownable, ReentrancyGuard {
     }
 
     function claimDevRevenue() external nonReentrant {
+        require(!processingNativeFee,"NATIVE_FEE_REENTRANCY");
         require(msg.sender == adminProfitWallet,"ADMIN_ONLY");
         _payDev(false);
     }
