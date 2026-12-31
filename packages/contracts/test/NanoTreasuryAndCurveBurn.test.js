@@ -29,7 +29,7 @@ describe("NanoCreatorSuite mandatory splitter and monotonic curve burn reserve",
     await splitter.configureBuckets(buckets[0].address, buckets[1].address, buckets[2].address, buckets[3].address);
     const launchpad = await deploy("NanoLaunchpad", await splitter.getAddress(), await feed.getAddress(), [ZERO, ZERO, ZERO]);
     const suite = await deploy("NanoCreatorSuite", await launchpad.getAddress(), await splitter.getAddress());
-    return { wbnb, feed, splitter, launchpad, suite };
+    return { wbnb, feed, splitter, launchpad, suite, router };
   }
 
   async function oddFee(feed, suite, usdE8) {
@@ -84,6 +84,43 @@ describe("NanoCreatorSuite mandatory splitter and monotonic curve burn reserve",
     const receipt = await (await suite.connect(bob).subscribeMonthlyBot(1, { value: fee })).wait();
     expect(await suite.isBotSubscriptionActive(bob.address)).eq(true);
     await assertSplit(receipt, wbnb, splitter, fee);
+  });
+
+  it("registers lifetime and monthly licenses against isolated (user, token) strategy ledgers", async function () {
+    const { wbnb, suite, router } = await creatorFixture();
+    const nano = await deploy("MockERC20", "NANO", "NANO", 18);
+    const vault = await deploy("NanoMMVault", admin.address, await nano.getAddress(), await wbnb.getAddress(), await router.getAddress(), await router.getAddress(), await router.getAddress());
+    await vault.setLicenseManager(await suite.getAddress(), true);
+    await suite.setNanoMMVault(await vault.getAddress());
+    const tokenA = await deploy("MockERC20", "External A", "EXTA", 18);
+    const tokenB = await deploy("MockERC20", "External B", "EXTB", 18);
+    const lifetimeFee = await suite.feeInWei(2500n * 10n ** 8n);
+    const monthlyFee = await suite.feeInWei(1999n * 10n ** 8n);
+    await suite.connect(alice).purchaseBotSourceLicense({ value: lifetimeFee });
+    await suite.connect(bob).subscribeMonthlyBot(1, { value: monthlyFee });
+    await suite.connect(alice).registerBotStrategy(await tokenA.getAddress());
+    await suite.connect(bob).registerBotStrategy(await tokenB.getAddress());
+    const aliceA = await vault.strategies(alice.address, await tokenA.getAddress());
+    const bobB = await vault.strategies(bob.address, await tokenB.getAddress());
+    const aliceB = await vault.strategies(alice.address, await tokenB.getAddress());
+    const bobA = await vault.strategies(bob.address, await tokenA.getAddress());
+    expect(aliceA.licensedTier).eq(2);
+    expect(bobB.licensedTier).eq(1);
+    expect(aliceB.licensedTier).eq(0);
+    expect(bobA.licensedTier).eq(0);
+    await vault.connect(alice).configureStrategy(await tokenA.getAddress(), true);
+    await vault.connect(bob).configureStrategy(await tokenB.getAddress(), true);
+    expect((await vault.strategies(alice.address, await tokenA.getAddress())).active).eq(true);
+    await wbnb.connect(bob).deposit({ value: E("0.1") });
+    await wbnb.connect(bob).approve(await vault.getAddress(), E("0.1"));
+    await vault.connect(bob).depositStrategy(await tokenB.getAddress(), E("0.1"), 0n);
+    await ethers.provider.send("evm_increaseTime", [31 * 24 * 60 * 60]);
+    await ethers.provider.send("evm_mine", []);
+    await expect(vault.executeStrategyTrade(bob.address, await tokenB.getAddress(), await router.getAddress(), true, 1n, 0n)).revertedWith("LICENSE_EXPIRED");
+    await vault.connect(bob).configureStrategy(await tokenB.getAddress(), false);
+    expect((await vault.strategies(bob.address, await tokenB.getAddress())).active).eq(false);
+    await vault.connect(bob).withdrawStrategy(await tokenB.getAddress(), E("0.1"), 0n);
+    expect(await wbnb.balanceOf(bob.address)).eq(E("0.1"));
   });
 
   it("burns only on strictly increasing net-reserve high-water milestones; reversible wash trades do not retrigger", async function () {
