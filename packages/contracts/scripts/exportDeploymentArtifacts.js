@@ -33,7 +33,7 @@ function exportDeploymentArtifacts(options = {}) {
   const manifestPath = options.manifestPath || path.resolve(scriptDir, "../deployments/unified-deployment-manifest.json");
   const artifactRoot = options.artifactRoot || path.resolve(scriptDir, "../artifacts/contracts");
   const frontendConfigDir = options.frontendConfigDir || path.resolve(scriptDir, "../../frontend/src/config");
-  const adminPublicDir = options.adminPublicDir || path.resolve(scriptDir, "../../apps/admin-dashboard/public");
+  const adminPublicDir = options.adminPublicDir || path.resolve(scriptDir, "../../../apps/admin-dashboard/public");
   const integrationsDir = options.integrationsDir || path.resolve(scriptDir, "../../integrations");
   if (!fs.existsSync(manifestPath)) throw new Error("Deployment manifest missing: " + manifestPath);
   const deployment = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
