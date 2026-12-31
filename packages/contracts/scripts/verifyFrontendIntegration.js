@@ -8,8 +8,8 @@ const abiOnly = process.argv.includes("--abi-only");
 let addressMappings = 0;
 const fail = (m) => { console.error("FRONTEND_INTEGRATION_FAILED " + m); process.exit(1); };
 if (!websiteRoot || !adminRoot) fail("NANOSWAP_WEBSITE_DIR and NANOSWAP_ADMIN_DASHBOARD_DIR are required");
-if (!abiOnly) {
 const readJson = (p) => { try { return JSON.parse(fs.readFileSync(p, "utf8")); } catch (e) { fail(`${p}: ${e.message}`); } };
+if (!abiOnly) {
 const deployment = readJson(path.join(root, "deployments/unified-deployment-manifest.json"));
 if (Number(deployment.chainId) !== 56 || deployment.localMocks) fail("expected a non-mock BSC chainId 56 deployment manifest");
 const website = readJson(path.join(websiteRoot, "src/config/deployedAddresses.json"))["56"];
