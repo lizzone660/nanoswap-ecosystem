@@ -63,11 +63,11 @@ jobs:
           NANOSWAP_ADMIN_DASHBOARD_DIR: ${{ github.workspace }}/NanoSwap-admin-dashboard
         run: node scripts/verifyFrontendIntegration.js --abi-only
       - name: Run NanoTreasuryAutoSeed suite (detailed Mocha output)
-        run: pnpm exec hardhat test test/NanoTreasuryAutoSeed.test.js --reporter spec
+        run: pnpm exec hardhat test test/NanoTreasuryAutoSeed.test.js
       - name: Run NanoLaunchpadAntiSnipe suite (detailed Mocha output)
-        run: pnpm exec hardhat test test/NanoLaunchpadAntiSnipe.test.js --reporter spec
+        run: pnpm exec hardhat test test/NanoLaunchpadAntiSnipe.test.js
       - name: Run adversarial oracle, access-control, reserve-isolation and reentrancy tests
-        run: pnpm exec hardhat test test/NanoSecurityAdversarial.test.js --reporter spec
+        run: pnpm exec hardhat test test/NanoSecurityAdversarial.test.js
       - name: Run BSC Mainnet fork deployment, gas, external-router and frontend integration verification
         env:
           BSC_FORK_URL: ${{ secrets.BSC_MAINNET_RPC_URL }}
@@ -189,9 +189,9 @@ jobs:
       - run: pnpm exec hardhat run scripts/computeInitHash.js
       - run: pnpm exec hardhat compile
       - name: Run NanoHeavyStressSmoke integration suite
-        run: pnpm exec hardhat test test/NanoHeavyStressSmoke.test.js --reporter spec
+        run: pnpm exec hardhat test test/NanoHeavyStressSmoke.test.js
       - name: Run NanoBotAndCurveE2ESimulation (150 keepers, 24h)
-        run: pnpm exec hardhat test test/NanoBotAndCurveE2ESimulation.test.js --reporter spec
+        run: pnpm exec hardhat test test/NanoBotAndCurveE2ESimulation.test.js
       - name: Run complete local 24-hour deployment and bot simulation
         shell: bash
         run: |
@@ -225,7 +225,7 @@ jobs:
       - name: Re-export deployment addresses, ABI bundles and integration templates
         run: node scripts/exportDeploymentArtifacts.js
       - name: Run complete Hardhat regression suite (full detailed per-test output)
-        run: pnpm exec hardhat test --reporter spec
+        run: pnpm exec hardhat test
   deploy:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.network == 'bscTestnet' || (inputs.network == 'bscMainnet' && inputs.mainnet_confirmation == 'DEPLOY_TO_BSC_MAINNET'))
     needs: test
