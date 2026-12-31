@@ -65,6 +65,7 @@ async function main(){
  await (await nano.setAutoLiquidityExecutor(liquidityExecutor.target)).wait();
  const botRouter=await deploy("NanoBotRouter",nanoRouter.target,treasury.target);
  const creatorSuite=await deploy("NanoCreatorSuite",launchpad.target,treasury.target);
+ await (await launchpad.setCreatorSuite(creatorSuite.target)).wait();
  await (await factory.setTraderExempt(botRouter.target,true)).wait();
  for(const pairAddress of [pairs.nanoWbnb,pairs.wbnbUsdt,pairs.nanoUsdt])await (await factory.setPairTraderExempt(pairAddress,botRouter.target,true)).wait();
  const lens=await deploy("NanoLens",nano.target,nanoRouter.target,pancake,biswap,ethers.ZeroAddress);
