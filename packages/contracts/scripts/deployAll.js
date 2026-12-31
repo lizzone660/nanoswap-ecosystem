@@ -11,8 +11,6 @@ async function main(){
  const local=["hardhat","localhost"].includes(hre.network.name)&&currentChainId!==56n;
  let wbnb,usdt,usdc,pancake,biswap,feed;
  const admin=env.NANO_ADMIN_PROFIT_WALLET?ethers.getAddress(env.NANO_ADMIN_PROFIT_WALLET):deployer.address;
- const keeperGasReserveAddress=env.NANO_KEEPER_GAS_RESERVE_ADDRESS?ethers.getAddress(env.NANO_KEEPER_GAS_RESERVE_ADDRESS):(local?deployer.address:null);
- if(!keeperGasReserveAddress)throw new Error("NANO_KEEPER_GAS_RESERVE_ADDRESS is required for production auto-seed keeper funding");
  if(local){
   wbnb=(await deploy("MockWBNB")).target;
   usdt=(await deploy("MockERC20","Tether USD","USDT",18)).target;
@@ -79,6 +77,7 @@ async function main(){
  await (await mmVault.setLicenseManager(creatorSuite.target,true)).wait();
  if((await creatorSuite.nanoMMVault()).toLowerCase()!==mmVault.target.toLowerCase()||!(await mmVault.licenseManagers(creatorSuite.target)))throw new Error("CreatorSuite/NanoMMVault license wiring mismatch");
  const keeperAddress=currentChainId===31337n?deployer.address:(env.NANO_KEEPER_ADDRESS?ethers.getAddress(env.NANO_KEEPER_ADDRESS):deployer.address);
+ const keeperGasReserveAddress=env.NANO_KEEPER_GAS_RESERVE_ADDRESS?ethers.getAddress(env.NANO_KEEPER_GAS_RESERVE_ADDRESS):keeperAddress;
  await (await mmVault.setKeeper(keeperAddress,true)).wait();
  if(env.NANO_KEEPER_SIGNER_ADDRESS)await (await mmVault.setKeeperSigner(ethers.getAddress(env.NANO_KEEPER_SIGNER_ADDRESS))).wait();
  if(!(await mmVault.keepers(keeperAddress)))throw new Error("Configured NanoMMVault keeper was not authorized");console.log("NanoMMVault authorized keeper:",keeperAddress);
