@@ -37,7 +37,7 @@ describe('NanoBotAndCurveE2ESimulation â real EVM transaction paths', funct
   expect(await suite.botSubscriptionExpiry(dave.address)).gt(0n);
   // Explicit odd-wei proof: 3 WBNB wei must allocate 1 wei to admin and the exact 2 wei remainder to ecosystem.
   const devBeforeOdd=await splitter.devAccruedWbnb();const ecoBeforeOdd=await splitter.ecosystemAccruedWbnb();
-  await wbnb.deposit({value:3n});await wbnb.transfer(await splitter.getAddress(),3n);const oddReceipt=await(await splitter.notifyFee(await wbnb.getAddress(),3n)).wait();expect(oddReceipt.status).eq(1);
+  const oddReceipt=await(await alice.sendTransaction({to:await splitter.getAddress(),value:3n})).wait();expect(oddReceipt.status).eq(1);
   expect((await splitter.devAccruedWbnb())-devBeforeOdd).eq(1n);expect((await splitter.ecosystemAccruedWbnb())-ecoBeforeOdd).eq(2n);
 await suite.connect(alice).registerBotStrategy(await tokenA.getAddress());await suite.connect(bob).registerBotStrategy(await tokenB.getAddress());await vault.connect(alice).configureStrategy(await tokenA.getAddress(),true);await vault.connect(bob).configureStrategy(await tokenB.getAddress(),true);
   expect((await vault.strategies(alice.address,await tokenA.getAddress())).licensedTier).eq(2n);expect((await vault.strategies(bob.address,await tokenB.getAddress())).licensedTier).eq(1n);expect(await vault.strategyLicenseExpiry(alice.address,await tokenA.getAddress())).eq(0n);expect(await vault.strategyLicenseExpiry(bob.address,await tokenB.getAddress())).eq(await suite.botSubscriptionExpiry(bob.address));expect((await vault.strategies(alice.address,await tokenB.getAddress())).licensedTier).eq(0n);expect((await vault.strategies(bob.address,await tokenA.getAddress())).licensedTier).eq(0n);
