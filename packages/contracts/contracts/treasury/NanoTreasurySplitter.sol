@@ -9,7 +9,7 @@ import "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 
 interface INanoTreasuryWBNB { function deposit() external payable; function withdraw(uint256) external; }
-interface INanoTreasurySeedCurve { function graduated() external view returns (bool); function targetBnbWei() external view returns (uint256); function reserveWei() external view returns (uint256); function FEE_BPS() external view returns (uint256); function buyFor(address recipient,uint256 minNanoOut) external payable returns (uint256); }
+interface INanoTreasurySeedCurve { function graduated() external view returns (bool); function targetBnbWei() external view returns (uint256); function reserveWei() external view returns (uint256); function FEE_BPS() external view returns (uint256); function quoteBuy(uint256 bnbAmount) external view returns (uint256); function buyFor(address recipient,uint256 minNanoOut) external payable returns (uint256); }
 interface INanoTreasuryOracle {
     function latestRoundData() external view returns (uint80,int256,uint256,uint256,uint80);
     function decimals() external view returns (uint8);
@@ -309,7 +309,10 @@ contract NanoTreasurySplitter is Ownable, ReentrancyGuard {
             unwrappingSeedBnb = true;
             INanoTreasuryWBNB(wbnb).withdraw(spendWbnb);
             unwrappingSeedBnb = false;
-            uint256 nanoOut = curve.buyFor{value:spendWbnb}(adminProfitWallet,0);
+            uint256 fee = Math.mulDiv(spendWbnb,curve.FEE_BPS(),BPS);
+            uint256 expectedNanoOut = curve.quoteBuy(spendWbnb-fee);
+            uint256 minNanoOut = Math.mulDiv(expectedNanoOut,BPS-slippageBps,BPS);
+            uint256 nanoOut = curve.buyFor{value:spendWbnb}(adminProfitWallet,minNanoOut);
             emit AutoSeedExecuted(adminProfitWallet,spendWbnb,autoSeedUsdE8,nanoOut);
             if (!_autoSeedActive()) break;
         }

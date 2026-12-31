@@ -10,15 +10,22 @@ contract MockNanoSeedController {
     uint256 public seedCount;
     uint256 public totalSeedBnb;
     address public lastRecipient;
+    uint256 public lastMinNanoOut;
 
     function setGraduated(bool value) external { graduated = value; }
 
-    function buyFor(address recipient,uint256) external payable returns (uint256) {
+    function quoteBuy(uint256 bnbAmount) external pure returns (uint256) { return bnbAmount * 1_000; }
+
+    function buyFor(address recipient,uint256 minNanoOut) external payable returns (uint256) {
         require(!graduated && recipient != address(0) && msg.value > 0,"SEED_CLOSED");
+        uint256 netBnb = msg.value * (10_000 - FEE_BPS) / 10_000;
+        uint256 nanoOut = netBnb * 1_000;
+        require(nanoOut >= minNanoOut,"SEED_SLIPPAGE");
+        lastMinNanoOut = minNanoOut;
         seedCount += 1;
         totalSeedBnb += msg.value;
         lastRecipient = recipient;
-        reserveWei += msg.value * (10_000 - FEE_BPS) / 10_000;
-        return 1;
+        reserveWei += netBnb;
+        return nanoOut;
     }
 }
