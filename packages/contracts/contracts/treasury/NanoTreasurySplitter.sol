@@ -7,7 +7,8 @@ import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 
-interface INanoTreasuryWBNB { function deposit() external payable; }
+interface INanoTreasuryWBNB { function deposit() external payable; function withdraw(uint256) external; }
+interface INanoTreasurySeedCurve { function graduated() external view returns (bool); function buyFor(address recipient,uint256 minNanoOut) external payable returns (uint256); }
 interface INanoTreasuryOracle {
     function latestRoundData() external view returns (uint80,int256,uint256,uint256,uint80);
     function decimals() external view returns (uint8);
@@ -24,6 +25,9 @@ contract NanoTreasurySplitter is Ownable, ReentrancyGuard {
     uint256 public constant DEV_THRESHOLD_USD_E8 = 10_000 * 1e8;
     uint256 public constant ECOSYSTEM_THRESHOLD_USD_E8 = 250 * 1e8;
     uint256 public constant MAX_ORACLE_AGE = 1 days;
+    uint256 public constant AUTO_SEED_BATCH_USD_E8 = 2 * 1e8;
+    uint256 public constant AUTO_SEED_CAP_USD_E8 = 10 * 1e8;
+    uint256 public constant AUTO_SEED_BPS = 8_000;
 
     address public adminProfitWallet;
     address public immutable nanoToken;
@@ -38,6 +42,10 @@ contract NanoTreasurySplitter is Ownable, ReentrancyGuard {
     address public liquidityBuybackReserve;
     address public asiaRebateHub;
     address public keeperGasReserve;
+    address public migrationController;
+    uint256 public autoSeedAccumulatorWbnb;
+    uint256 public autoSeedUsdE8;
+    bool private unwrappingSeedBnb;
 
     uint256 public devAccruedWbnb;
     uint256 public ecosystemAccruedWbnb;
@@ -54,6 +62,10 @@ contract NanoTreasurySplitter is Ownable, ReentrancyGuard {
     event FeeAssetQueued(address indexed asset,uint256 amount,uint256 pendingTotal);
     event FeeAssetProcessed(address indexed asset,uint256 amount,uint256 wbnbReceived,address indexed caller);
     event FeeRoutersConfigured(address[] routers);
+    event MigrationControllerConfigured(address indexed controller);
+    event AutoSeedFeeAllocated(uint256 feeWbnb,uint256 seedWbnb,uint256 keeperWbnb,uint256 standardWbnb,uint256 accumulatedWbnb);
+    event AutoSeedExecuted(address indexed recipient,uint256 bnbAmount,uint256 cumulativeUsdE8,uint256 nanoOut);
+    event AutoSeedRemainderStandardized(uint256 wbnbAmount);
 
     constructor(address admin,address nano,address stable) Ownable(msg.sender) {
         require(admin != address(0) && nano != address(0) && stable != address(0),"ARGS");
@@ -87,6 +99,12 @@ contract NanoTreasurySplitter is Ownable, ReentrancyGuard {
         require(mm != liquidity && mm != asia && mm != keeper && liquidity != asia && liquidity != keeper && asia != keeper,"DUPLICATE");
         nanoMMVault=mm; liquidityBuybackReserve=liquidity; asiaRebateHub=asia; keeperGasReserve=keeper;
         emit BucketsConfigured(mm,liquidity,asia,keeper);
+    }
+
+    function setMigrationController(address controller) external onlyOwner {
+        require(controller.code.length > 0,"MIGRATION_CONTROLLER");
+        migrationController = controller;
+        emit MigrationControllerConfigured(controller);
     }
 
     function setAdminProfitWallet(address wallet) external onlyOwner {
@@ -141,7 +159,8 @@ contract NanoTreasurySplitter is Ownable, ReentrancyGuard {
         _creditWbnb(msg.sender,asset,amount,amount);
     }
 
-    receive() external payable nonReentrant {
+    receive() external payable {
+        if (unwrappingSeedBnb) return;
         require(wbnb != address(0),"NOT_CONFIGURED");
         INanoTreasuryWBNB(wbnb).deposit{value:msg.value}();
         _creditWbnb(msg.sender,address(0),msg.value,msg.value);
@@ -179,6 +198,67 @@ contract NanoTreasurySplitter is Ownable, ReentrancyGuard {
 
     function _creditWbnb(address source,address asset,uint256 amount,uint256 received) private {
         require(received > 0,"ZERO_WBNB");
+        (uint256 price,) = _bnbUsdE8();
+        if (!_autoSeedActive()) {
+            _flushAutoSeedRemainder();
+            _creditStandardWbnb(source,asset,amount,received);
+            return;
+        }
+
+        uint256 remainingUsd = AUTO_SEED_CAP_USD_E8 - autoSeedUsdE8;
+        uint256 targetSeedWbnb = Math.mulDiv(remainingUsd,1 ether,price);
+        if (targetSeedWbnb > autoSeedAccumulatorWbnb) {
+            uint256 seedNeeded = targetSeedWbnb - autoSeedAccumulatorWbnb;
+            uint256 startupGross = Math.mulDiv(seedNeeded,BPS,AUTO_SEED_BPS);
+            if (Math.mulDiv(startupGross,AUTO_SEED_BPS,BPS) < seedNeeded) startupGross += 1;
+            if (startupGross > received) startupGross = received;
+            uint256 seedShare = Math.mulDiv(startupGross,AUTO_SEED_BPS,BPS);
+            uint256 keeperShare = startupGross - seedShare;
+            uint256 standardShare = received - startupGross;
+            require(keeperGasReserve != address(0),"KEEPER_TANK_UNSET");
+            if (keeperShare > 0) IERC20(wbnb).safeTransfer(keeperGasReserve,keeperShare);
+            autoSeedAccumulatorWbnb += seedShare;
+            _executeAutoSeedBatches(price);
+            if (standardShare > 0) _creditStandardWbnb(source,asset,amount,standardShare);
+            if (!_autoSeedActive()) _flushAutoSeedRemainder();
+            emit AutoSeedFeeAllocated(received,seedShare,keeperShare,standardShare,autoSeedAccumulatorWbnb);
+            emit LedgerCredited(source,asset,amount,received,0,0);
+        } else {
+            _flushAutoSeedRemainder();
+            _creditStandardWbnb(source,asset,amount,received);
+        }
+    }
+
+    function _autoSeedActive() private view returns (bool) {
+        if (migrationController == address(0) || autoSeedUsdE8 >= AUTO_SEED_CAP_USD_E8) return false;
+        try INanoTreasurySeedCurve(migrationController).graduated() returns (bool done) { return !done; }
+        catch { return false; }
+    }
+
+    function _executeAutoSeedBatches(uint256 priceE8) private {
+        uint256 batchWbnb = Math.mulDiv(AUTO_SEED_BATCH_USD_E8,1 ether,priceE8);
+        require(batchWbnb > 0,"SEED_BATCH_ZERO");
+        while (autoSeedUsdE8 < AUTO_SEED_CAP_USD_E8 && autoSeedAccumulatorWbnb >= batchWbnb) {
+            autoSeedAccumulatorWbnb -= batchWbnb;
+            autoSeedUsdE8 += AUTO_SEED_BATCH_USD_E8;
+            unwrappingSeedBnb = true;
+            INanoTreasuryWBNB(wbnb).withdraw(batchWbnb);
+            unwrappingSeedBnb = false;
+            uint256 nanoOut = INanoTreasurySeedCurve(migrationController).buyFor{value:batchWbnb}(adminProfitWallet,0);
+            emit AutoSeedExecuted(adminProfitWallet,batchWbnb,autoSeedUsdE8,nanoOut);
+            if (!_autoSeedActive()) break;
+        }
+    }
+
+    function _flushAutoSeedRemainder() private {
+        uint256 remainder = autoSeedAccumulatorWbnb;
+        if (remainder == 0) return;
+        autoSeedAccumulatorWbnb = 0;
+        _creditStandardWbnb(address(this),wbnb,remainder,remainder);
+        emit AutoSeedRemainderStandardized(remainder);
+    }
+
+    function _creditStandardWbnb(address source,address asset,uint256 amount,uint256 received) private {
         uint256 dev = received/2;
         uint256 eco = received-dev;
         devAccruedWbnb += dev;
@@ -227,6 +307,7 @@ contract NanoTreasurySplitter is Ownable, ReentrancyGuard {
         (uint256 price,) = _bnbUsdE8();
         devAccruedUsdE8 = _valueUsdE8(devAccruedWbnb,price);
         ecosystemAccruedUsdE8 = _valueUsdE8(ecosystemAccruedWbnb,price);
+        if (!_autoSeedActive()) _flushAutoSeedRemainder();
         _settleThresholds();
     }
 

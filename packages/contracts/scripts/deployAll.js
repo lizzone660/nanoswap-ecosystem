@@ -107,6 +107,8 @@ async function main(){
  await (await migration.setRewardsHub(rebateHub.target)).wait();
  await (await treasury.configureBuckets(mmVault.target,await migration.marketReserveVault(),rebateHub.target,env.NANO_KEEPER_GAS_RESERVE_ADDRESS?ethers.getAddress(env.NANO_KEEPER_GAS_RESERVE_ADDRESS):deployer.address)).wait();
  await (await migration.setMMVault(mmVault.target)).wait();
+ await (await treasury.setMigrationController(migration.target)).wait();
+ await (await migration.setTreasurySeedCaller(treasury.target)).wait();
  await (await nano.setTaxExemptBatch([rebateHub.target,mmVault.target],true)).wait();
  await (await factory.setPairFeeExempt(pairs.nanoWbnb,mmVault.target,true)).wait();
  await (await factory.setPairFeeExempt(pairs.nanoUsdt,mmVault.target,true)).wait();
@@ -118,6 +120,8 @@ async function main(){
  if((await mmVault.treasury()).toLowerCase()!==(await treasury.getAddress()).toLowerCase())throw new Error("NanoMMVault treasury wiring mismatch");
  if((await launchpad.treasury()).toLowerCase()!==(await treasury.getAddress()).toLowerCase())throw new Error("NanoLaunchpad treasury wiring mismatch");
  if((await migration.mmVault()).toLowerCase()!==(await mmVault.getAddress()).toLowerCase())throw new Error("NanoMigrationController MMVault wiring mismatch");
+ if((await treasury.migrationController()).toLowerCase()!==(await migration.getAddress()).toLowerCase())throw new Error("Treasury migration-controller seed wiring mismatch");
+ if((await migration.treasurySeedCaller()).toLowerCase()!==(await treasury.getAddress()).toLowerCase())throw new Error("Migration treasury seed-caller authorization mismatch");
  if((await mmVault.keepers(keeperAddress))!==true)throw new Error("NanoMMVault keeper authorization mismatch");
  const inventoryNames=deploymentInventory.map(x=>x.name);
  for(const requiredName of ["NanoToken","NanoTreasurySplitter","NanoLaunchpad","NanoMigrationController","NanoMMVault","NanoDeFiVaultsV2","NanoSocialFiV2","NanoCommerceB2BV2","NanoV3SingletonPool","NanoV3DerivativesAndIntents","NanoV3YieldAndSocialEngine","NanoV3YieldAdapter"])if(!inventoryNames.includes(requiredName))throw new Error("Deployment inventory missing "+requiredName);

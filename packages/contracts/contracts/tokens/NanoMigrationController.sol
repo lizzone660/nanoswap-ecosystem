@@ -124,6 +124,7 @@ contract NanoMigrationController is Ownable, ReentrancyGuard {
     uint256 public reserveWei;
     uint256 public pendingCurveFees;
     address public mmVault;
+    address public treasurySeedCaller;
     uint256 public totalCurveFeesToMMVault;
     uint256 public marketReserve;
     bool public graduated;
@@ -147,6 +148,7 @@ contract NanoMigrationController is Ownable, ReentrancyGuard {
     event Stabilized(uint256 nanoSold, uint256 bnbReceived, uint256 twapPrice, uint256 marketReserve);
     event ProjectManagementWalletSet(address indexed wallet);
     event ProjectManagementFunded(address indexed wallet, uint256 bnbAmount, uint256 usdValue);
+    event TreasurySeedCallerSet(address indexed caller);
     event RewardsHubSet(address indexed hub);
     event RewardsVaultFunded(address indexed hub, uint256 amount);
 
@@ -176,6 +178,8 @@ contract NanoMigrationController is Ownable, ReentrancyGuard {
     }
 
     function setMMVault(address vault) external onlyOwner { require(vault != address(0), "MM_VAULT"); mmVault = vault; }
+
+    function setTreasurySeedCaller(address caller) external onlyOwner { require(caller != address(0) && caller.code.length > 0, "SEED_CALLER"); treasurySeedCaller = caller; emit TreasurySeedCallerSet(caller); }
 
     function setProjectManagementWallet(address wallet) external onlyOwner {
         require(wallet != address(0), "PROJECT_WALLET");
@@ -219,7 +223,16 @@ contract NanoMigrationController is Ownable, ReentrancyGuard {
     }
 
     function buy(uint256 minNanoOut) external payable nonReentrant returns (uint256 nanoOut) {
-        require(!graduated && msg.value > 0, "CURVE_CLOSED");
+        return _buy(msg.sender, minNanoOut);
+    }
+
+    function buyFor(address recipient, uint256 minNanoOut) external payable nonReentrant returns (uint256 nanoOut) {
+        require(msg.sender == treasurySeedCaller && recipient == developerWallet, "SEED_CALLER_ONLY");
+        return _buy(recipient, minNanoOut);
+    }
+
+    function _buy(address recipient, uint256 minNanoOut) private returns (uint256 nanoOut) {
+        require(!graduated && msg.value > 0 && recipient != address(0), "CURVE_CLOSED");
         uint256 fee = Math.mulDiv(msg.value, FEE_BPS, BPS);
         uint256 netBnb = msg.value - fee;
         uint256 target = targetBnbWei();
@@ -230,9 +243,9 @@ contract NanoMigrationController is Ownable, ReentrancyGuard {
         virtualNanoReserve -= nanoOut;
         reserveWei += netBnb;
         _routeCurveFee(fee);
-        INanoMarketReserveVault(marketReserveVault).releaseLiquidity(msg.sender, nanoOut);
+        INanoMarketReserveVault(marketReserveVault).releaseLiquidity(recipient, nanoOut);
         _payCurveFeesIfReady();
-        emit Bought(msg.sender, msg.value, nanoOut, fee);
+        emit Bought(recipient, msg.value, nanoOut, fee);
         if (reserveWei >= targetBnbWei()) _graduate();
     }
 

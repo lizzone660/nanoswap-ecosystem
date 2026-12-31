@@ -18,28 +18,28 @@ describe("NanoLaunchpad promotional anti-snipe protections", function () {
   const curveTokenDeployer0 = await deploy("NanoCurveTokenDeployer");
   await launch.setTokenDeployer(await curveTokenDeployer0.getAddress());
     promoMin = await launch.minimumPromoDevBuyWei();
-    const tx = await launch.connect(creator).createToken("Promo Guard", "PG", E("1000000000"), 0, 0, 200, { value: promoMin });
+    const tx = await launch.connect(creator).createToken("Promo Guard", "PG", E("1000000000"), 0, 0, 200);
     const receipt = await tx.wait();
     const event = receipt.logs.map(log => { try { return launch.interface.parseLog(log); } catch { return null; } }).find(x => x && x.name === "CurveCreated");
     token = await ethers.getContractAt("NanoCurveToken", event.args.token);
     curve = await ethers.getContractAt("NanoBondingCurve", event.args.curve);
   });
 
-  it("keeps the 5,999 promotional-launch cutoff and enforces the configured oracle-priced initial deposit", async function () {
-    expect(await launch.PROMO_COUNT()).eq(5999n);
-    expect(await launch.curveFeeBpsForIndex(5999)).eq(0n);
-    expect(await launch.curveFeeBpsForIndex(6000)).eq(25n);
-    expect(await launch.minimumDevBuyWei()).eq(E("0.005"));
-    expect(promoMin).eq(E("0.005"));
+  it("keeps the 500 promotional-launch cutoff free and prices the regular minimum at $1", async function () {
+    expect(await launch.PROMO_COUNT()).eq(500n);
+    expect(await launch.curveFeeBpsForIndex(500)).eq(0n);
+    expect(await launch.curveFeeBpsForIndex(501)).eq(25n);
+    expect(await launch.minimumDevBuyWei()).eq(E("0.0005"));
+    expect(promoMin).eq(0n);
     const nextLaunch = await deploy("NanoLaunchpad", await launch.treasury(), await launch.priceFeed(), [owner.address, buyer.address, treasury.address]);
   const curveTokenDeployer1 = await deploy("NanoCurveTokenDeployer");
   await nextLaunch.setTokenDeployer(await curveTokenDeployer1.getAddress());
-    await expect(nextLaunch.connect(buyer).createToken("Underfunded", "LOW", E("1000000000"), 0, 0, 200, { value: promoMin - 1n })).revertedWith("PROMO_DEV_BUY");
+    await expect(nextLaunch.connect(buyer).createToken("Free Promo", "FREE", E("1000000000"), 0, 0, 200, { value: 1n })).revertedWith("PROMO_NO_INITIAL_BUY");
   });
 
   it("reverts a contract sniper that buys and sells in the same block", async function () {
     const sniper = await deploy("NanoCurveSniperHarness");
-    await expect(sniper.buyAndDump(await curve.getAddress(), await token.getAddress(), { value: E("0.005") })).revertedWith("SAME_BLOCK_DUMP");
+    await expect(sniper.buyAndDump(await curve.getAddress(), await token.getAddress(), { value: E("0.0005") })).revertedWith("SAME_BLOCK_DUMP");
     expect(await token.balanceOf(await sniper.getAddress())).eq(0n);
   });
 
@@ -54,9 +54,9 @@ describe("NanoLaunchpad promotional anti-snipe protections", function () {
   });
 
   it("allows an organic wallet to buy, wait out ignition, buy again and sell normally", async function () {
-    await curve.connect(buyer).buy(0, { value: E("0.005") });
+    await curve.connect(buyer).buy(0, { value: E("0.0005") });
     await ethers.provider.send("hardhat_mine", ["0x5"]);
-    await curve.connect(buyer).buy(0, { value: E("0.005") });
+    await curve.connect(buyer).buy(0, { value: E("0.0005") });
     const balance = await token.balanceOf(buyer.address);
     const amount = balance / 2n;
     await token.connect(buyer).approve(await curve.getAddress(), amount);
