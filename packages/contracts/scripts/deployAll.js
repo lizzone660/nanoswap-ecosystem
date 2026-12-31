@@ -32,6 +32,7 @@ async function main(){
  const nano=await deploy("NanoToken",treasuryPred,ethers.parseEther(env.NANO_TOTAL_SUPPLY||"100000000000"));
  if((await nano.getAddress()).toLowerCase()!==nanoPred.toLowerCase())throw new Error("NANO address prediction mismatch");
  const factory=await deploy("NanoDexFactory",await treasury.getAddress());
+ await (await treasury.setFeeSourceFactory(factory.target,true)).wait();
  const nanoRouter=await deploy("NanoDexRouter",await factory.getAddress(),wbnb);
  const Adapter=await ethers.getContractFactory("TriDexRouterAdapter");
  const nanoAdapter=await Adapter.deploy(await nanoRouter.getAddress(),await nano.getAddress(),wbnb,await treasury.getAddress(),true);await nanoAdapter.waitForDeployment();
@@ -101,10 +102,13 @@ async function main(){
  const socialFiV2=await deploy("NanoSocialFiV2",treasury.target,usdt,stableDecimals);
  const commerceB2BV2=await deploy("NanoCommerceB2BV2",treasury.target,usdt,stableDecimals);
  const v3Pool=await deploy("NanoV3SingletonPool",wbnb,treasury.target);
+ await (await treasury.setFeeSource(v3Pool.target,true)).wait();
  const v3Derivatives=await deploy("NanoV3DerivativesAndIntents",wbnb,treasury.target,admin);
+ await (await treasury.setFeeSource(v3Derivatives.target,true)).wait();
  await (await v3Derivatives.setOracleFeed(feed)).wait();
  await (await v3Derivatives.refreshOraclePriceWbnb()).wait();
  const v3Yield=await deploy("NanoV3YieldAndSocialEngine",wbnb,usdt,treasury.target,"0x000000000000000000000000000000000000dEaD");
+ await (await treasury.setFeeSource(v3Yield.target,true)).wait();
  const v3Pools={};
  for(const [key,token,fee] of [["nanoWbnb",await nano.getAddress(),250],["usdtWbnb",usdt,50],...(usdc?[["usdcWbnb",usdc,50]]:[])]){
   await (await v3Pool.createPool(token,fee)).wait();v3Pools[key]=await v3Pool.nextPoolId()-1n;
