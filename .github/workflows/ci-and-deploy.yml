@@ -46,6 +46,7 @@ jobs:
       - name: Validate deployment, widget and bot source syntax
         run: |
           node --check scripts/deployAll.js
+          node --check scripts/exportDeploymentArtifacts.js
           node --check scripts/simulate24h.js
           node --check ../global-bridge/GLOBAL_AND_ASIA_LISTING_AUTOMATOR.js
           node --input-type=module --check < ../frontend/src/nanoswap-embed.js
@@ -205,6 +206,10 @@ jobs:
           name: nanoswap-24h-simulation-manifest
           path: |
             packages/frontend/src/config/deployedAddresses.json
+            packages/frontend/src/config/abi.json
+            apps/admin-dashboard/public/deployedAddresses.json
+            apps/admin-dashboard/public/abi.json
+            packages/integrations/*.template.json
             packages/contracts/deployments/unified-deployment-manifest.json
             packages/contracts/deployments/bsc-mainnet-fork-gas-report.json
             apps/admin-dashboard/public/deployedAddresses.json
@@ -251,7 +256,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add packages/frontend/src/config/deployedAddresses.json
+          git add packages/frontend/src/config/deployedAddresses.json packages/frontend/src/config/abi.json apps/admin-dashboard/public/deployedAddresses.json apps/admin-dashboard/public/abi.json packages/integrations/
           if ! git diff --cached --quiet; then
             git commit -m "chore(deploy): update deployed addresses [skip ci]"
             git push origin HEAD:main
