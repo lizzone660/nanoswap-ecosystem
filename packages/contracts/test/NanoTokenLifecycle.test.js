@@ -26,6 +26,18 @@ describe("NanoTokenLifecycle — Milestone 2.5", function () {
     expect(await token.balanceOf(await token.getAddress())).eq(0n);
   });
 
+
+  it("locks the developer wallet to the designated admin and rejects a second or third-party change", async () => {
+    const token = await deploy("NanoToken", treasury.address, E("1000"));
+    await token.setDeveloperWallet(buyer.address);
+    await token.transfer(buyer.address, await token.DEVELOPER_ALLOCATION());
+    expect(await token.developerWallet()).eq(buyer.address);
+    expect(await token.balanceOf(buyer.address)).eq(E("5000000000"));
+    expect(await token.developerWalletFinalized()).eq(true);
+    await expect(token.setDeveloperWallet(seller.address)).revertedWith("DEVELOPER_WALLET");
+    await expect(token.connect(buyer).setDeveloperWallet(seller.address)).reverted;
+  });
+
   it("enforces permanent 2% MaxTx and 2% MaxWallet", async () => {
     const token = await deploy("NanoToken", treasury.address, E("1"));
     await token.setMigrationController(seller.address);
