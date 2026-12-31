@@ -154,6 +154,8 @@ async function main() {
     const sniperReceipt = await (await curve.connect(sniper).buyFor(await sniper.getAddress(), 0, { value: E("0.00001") })).wait();
     if (!sniperReceipt || sniperReceipt.status !== 1) throw new Error("Launchpad sniper buy failed for token " + item.index);
     launchpadSniperBuys++;
+    // Let the five-block anti-snipe window expire before the large public graduation buy.
+    await ethers.provider.send("hardhat_mine", ["0x5"]);
     const expectedBps = item.promo ? 0n : 25n;
     const migrationFee = await curve.migrationFeeWei();
     if (await curve.curveFeeBps() !== expectedBps || migrationFee !== E("0.025")) {
