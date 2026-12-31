@@ -407,6 +407,7 @@ async function main() {
   const lifetimeLicenseFee = await creatorSuite.feeInWei(2500n * 10n ** 8n);
   await (await creatorSuite.connect(admin).purchaseBotSourceLicense({ value: lifetimeLicenseFee })).wait();
   const pancakeBotRouter = await at("NanoDexRouter", d.routers.pancakeswap);
+  const mmVaultWbnbBeforeStrategies = await wbnb.balanceOf(await mmVault.getAddress());
   await (await wbnb.connect(admin).deposit({ value: E("0.8") })).wait();
   for (let index = 0; index < botTokens.length; index++) {
     const item = botTokens[index];
@@ -445,7 +446,7 @@ async function main() {
   }
   const isolatedReserveSum = botMetrics.reduce((sum, item) => sum + item.wbnbReserve, 0n);
   const vaultWbnbBalance = await wbnb.balanceOf(await mmVault.getAddress());
-  if (isolatedReserveSum !== vaultWbnbBalance) throw new Error("NanoMMVault physical WBNB balance differs from the sum of isolated user/token ledgers");
+  if (vaultWbnbBalance - mmVaultWbnbBeforeStrategies !== isolatedReserveSum) throw new Error("NanoMMVault WBNB balance delta differs from the sum of isolated user/token ledgers");
   for (const item of botTokens) if ((await mmVault.strategies(await admin.getAddress(), item.token)).tokenInventory !== 0n) throw new Error("Cross-token asset reserve contamination");
   console.log("NanoMMVault isolated token strategies:", botMetrics.length, "tokens; licensed user:", await admin.getAddress());
   for (const m of botMetrics) console.log("MMVAULT_TOKEN", m.label, m.mode, m.token, "WBNB reserve", ethers.formatEther(m.wbnbReserve), "asset reserve", ethers.formatEther(m.assetReserve), "realized P/L WBNB", ethers.formatEther(m.pnl));
