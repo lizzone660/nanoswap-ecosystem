@@ -10,8 +10,12 @@ on:
         description: BSC deployment target, or ci for validation only
         required: true
         type: choice
-        options: [ci, bscTestnet]
+        options: [ci, bscTestnet, bscMainnet]
         default: ci
+      mainnet_confirmation:
+        description: Type DEPLOY_TO_BSC_MAINNET to authorize the protected mainnet job
+        required: false
+        type: string
 permissions:
   contents: read
 jobs:
@@ -58,8 +62,12 @@ jobs:
           NANOSWAP_WEBSITE_DIR: ${{ github.workspace }}/NanoSwap-website-
           NANOSWAP_ADMIN_DASHBOARD_DIR: ${{ github.workspace }}/NanoSwap-admin-dashboard
         run: node scripts/verifyFrontendIntegration.js --abi-only
+      - name: Run NanoTreasuryAutoSeed suite (detailed Mocha output)
+        run: pnpm exec hardhat test test/NanoTreasuryAutoSeed.test.js --reporter spec
+      - name: Run NanoLaunchpadAntiSnipe suite (detailed Mocha output)
+        run: pnpm exec hardhat test test/NanoLaunchpadAntiSnipe.test.js --reporter spec
       - name: Run adversarial oracle, access-control, reserve-isolation and reentrancy tests
-        run: pnpm exec hardhat test test/NanoSecurityAdversarial.test.js
+        run: pnpm exec hardhat test test/NanoSecurityAdversarial.test.js --reporter spec
       - name: Run BSC Mainnet fork deployment, gas, external-router and frontend integration verification
         env:
           BSC_FORK_URL: ${{ secrets.BSC_MAINNET_RPC_URL }}
@@ -181,9 +189,9 @@ jobs:
       - run: pnpm exec hardhat run scripts/computeInitHash.js
       - run: pnpm exec hardhat compile
       - name: Run NanoHeavyStressSmoke integration suite
-        run: pnpm exec hardhat test test/NanoHeavyStressSmoke.test.js
+        run: pnpm exec hardhat test test/NanoHeavyStressSmoke.test.js --reporter spec
       - name: Run NanoBotAndCurveE2ESimulation (150 keepers, 24h)
-        run: pnpm exec hardhat test test/NanoBotAndCurveE2ESimulation.test.js
+        run: pnpm exec hardhat test test/NanoBotAndCurveE2ESimulation.test.js --reporter spec
       - name: Run complete local 24-hour deployment and bot simulation
         shell: bash
         run: |
@@ -214,10 +222,12 @@ jobs:
             packages/contracts/deployments/bsc-mainnet-fork-gas-report.json
             apps/admin-dashboard/public/deployedAddresses.json
           if-no-files-found: warn
-      - name: Run complete Hardhat regression suite
-        run: pnpm exec hardhat test
+      - name: Re-export deployment addresses, ABI bundles and integration templates
+        run: node scripts/exportDeploymentArtifacts.js
+      - name: Run complete Hardhat regression suite (full detailed per-test output)
+        run: pnpm exec hardhat test --reporter spec
   deploy:
-    if: github.event_name == 'workflow_dispatch' && inputs.network == 'bscTestnet'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.network == 'bscTestnet' || (inputs.network == 'bscMainnet' && inputs.mainnet_confirmation == 'DEPLOY_TO_BSC_MAINNET'))
     needs: test
     permissions:
       contents: write
