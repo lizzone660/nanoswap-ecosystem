@@ -147,7 +147,7 @@ def run_once(w3, mnemonic: str, execute: bool, available_gas_usd: float) -> dict
     strategies=[]
     for (owner,ca),_event in latest.items():
         ledger=vault.functions.strategies(owner,ca).call()
-        wbnb_balance,token_inventory,_basis,_profit,is_active,tier=ledger
+        wbnb_balance,token_inventory,_basis,_profit,_purchased,is_active,tier=ledger
         if is_active and tier>0 and (wbnb_balance>0 or token_inventory>0):
             strategies.append((owner,ca,int(wbnb_balance),int(token_inventory),int(tier)))
     if not strategies:
