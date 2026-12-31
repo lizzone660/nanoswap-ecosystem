@@ -446,7 +446,12 @@ async function main() {
   }
   const isolatedReserveSum = botMetrics.reduce((sum, item) => sum + item.wbnbReserve, 0n);
   const vaultWbnbBalance = await wbnb.balanceOf(await mmVault.getAddress());
-  if (vaultWbnbBalance - mmVaultWbnbBeforeStrategies !== isolatedReserveSum) throw new Error("NanoMMVault WBNB balance delta differs from the sum of isolated user/token ledgers");
+  const vaultWbnbDelta = vaultWbnbBalance - mmVaultWbnbBeforeStrategies;
+  // The splitter's ecosystem bucket can credit platform WBNB to NanoMMVault during DEX trades.
+  // Keep that protocol reserve separate from customer liabilities; only fail if physical assets fall below ledgers.
+  if (vaultWbnbDelta < isolatedReserveSum) throw new Error("NanoMMVault physical WBNB is below the sum of isolated user/token liabilities");
+  const platformReserveDelta = vaultWbnbDelta - isolatedReserveSum;
+  console.log("NanoMMVault platform WBNB reserve delta (treasury bucket/fees):", ethers.formatEther(platformReserveDelta));
   for (const item of botTokens) if ((await mmVault.strategies(await admin.getAddress(), item.token)).tokenInventory !== 0n) throw new Error("Cross-token asset reserve contamination");
   console.log("NanoMMVault isolated token strategies:", botMetrics.length, "tokens; licensed user:", await admin.getAddress());
   for (const m of botMetrics) console.log("MMVAULT_TOKEN", m.label, m.mode, m.token, "WBNB reserve", ethers.formatEther(m.wbnbReserve), "asset reserve", ethers.formatEther(m.assetReserve), "realized P/L WBNB", ethers.formatEther(m.pnl));
