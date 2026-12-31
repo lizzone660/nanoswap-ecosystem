@@ -16,9 +16,9 @@ describe('NanoMMVault strict (user, token) isolation', function () {
     await wbnb.transfer(alice.address, e('5')); await wbnb.transfer(bob.address, e('7'));
     await tokenA.transfer(alice.address, e('11')); await tokenA.transfer(bob.address, e('13'));
     await tokenB.transfer(alice.address, e('17'));
-    await vault.setStrategyLicense(alice.address, await tokenA.getAddress(), 1);
-    await vault.setStrategyLicense(bob.address, await tokenA.getAddress(), 2);
-    await vault.setStrategyLicense(alice.address, await tokenB.getAddress(), 1);
+    await vault["setStrategyLicense(address,address,uint8,uint64)"](alice.address, await tokenA.getAddress(), 1, 2_000_000_000);
+    await vault["setStrategyLicense(address,address,uint8)"](bob.address, await tokenA.getAddress(), 2);
+    await vault["setStrategyLicense(address,address,uint8,uint64)"](alice.address, await tokenB.getAddress(), 1, 2_000_000_000);
     await vault.connect(alice).configureStrategy(await tokenA.getAddress(), true);
     await vault.connect(bob).configureStrategy(await tokenA.getAddress(), true);
     await vault.connect(alice).configureStrategy(await tokenB.getAddress(), true);
@@ -54,9 +54,9 @@ describe('NanoMMVault strict (user, token) isolation', function () {
     const e = ethers.parseEther;
     await vault.setKeeper(owner.address, false);
     await vault.setKeeper(keeper.address, true);
-    await vault.setStrategyLicense(alice.address, await tokenA.getAddress(), 1);
-    await vault.setStrategyLicense(bob.address, await tokenA.getAddress(), 1);
-    await vault.setStrategyLicense(alice.address, await tokenB.getAddress(), 1);
+    await vault["setStrategyLicense(address,address,uint8,uint64)"](alice.address, await tokenA.getAddress(), 1, 2_000_000_000);
+    await vault["setStrategyLicense(address,address,uint8,uint64)"](bob.address, await tokenA.getAddress(), 1, 2_000_000_000);
+    await vault["setStrategyLicense(address,address,uint8,uint64)"](alice.address, await tokenB.getAddress(), 1, 2_000_000_000);
     await vault.connect(alice).configureStrategy(await tokenA.getAddress(), true);
     await vault.connect(bob).configureStrategy(await tokenA.getAddress(), true);
     await wbnb.deposit({value:e('3')});
