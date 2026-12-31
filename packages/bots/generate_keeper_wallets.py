@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import fcntl
+import contextlib
 import json
 import os
 import secrets
@@ -11,6 +13,7 @@ from typing import Any
 
 POOL_SIZE = 150
 QUEUE_FILE = Path(os.getenv("KEEPER_QUEUE_FILE", ".keeper-queue.json"))
+LOCK_FILE = Path(os.getenv("KEEPER_LOCK_FILE", str(QUEUE_FILE) + ".lock"))
 ADDRESS_FILE = Path(os.getenv("KEEPER_ADDRESS_FILE", "keeper-wallet-addresses.json"))
 
 
@@ -86,7 +89,21 @@ def load_queue() -> dict[str, Any]:
 
 
 def save_queue(state: dict[str, Any]) -> None:
-    QUEUE_FILE.write_text(json.dumps(state))
+    temporary = QUEUE_FILE.with_suffix(QUEUE_FILE.suffix + ".tmp")
+    temporary.write_text(json.dumps(state))
+    temporary.replace(QUEUE_FILE)
+
+
+@contextlib.contextmanager
+def queue_lock():
+    """Serialize keeper rotation across processes; release automatically on exit/crash."""
+    LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
+    with LOCK_FILE.open("a+") as handle:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 def main() -> None:
@@ -104,8 +121,9 @@ def main() -> None:
         ADDRESS_FILE.write_text(json.dumps(pool, indent=2) + "\n")
         print(json.dumps({"walletCount": len(pool), "addressFile": str(ADDRESS_FILE), "privateKeysWritten": False}))
     if args.next:
-        index, state = next_keeper_index(load_queue(), active_keeper_count(args.gas_usd))
-        save_queue(state)
+        with queue_lock():
+            index, state = next_keeper_index(load_queue(), active_keeper_count(args.gas_usd))
+            save_queue(state)
         print(json.dumps({"keeperIndex": index, "activeCount": active_keeper_count(args.gas_usd), "pacingSeconds": gas_scaled_pacing_seconds(args.gas_usd), "mode": mode_for_market(os.getenv("TRADING_LAUNCHED", "false").lower() == "true")}))
 
 
