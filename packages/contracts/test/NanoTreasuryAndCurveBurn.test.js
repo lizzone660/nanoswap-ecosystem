@@ -123,6 +123,20 @@ describe("NanoCreatorSuite mandatory splitter and monotonic curve burn reserve",
     expect(await wbnb.balanceOf(bob.address)).eq(E("0.1"));
   });
 
+  it("funds the separate burn reserve tax-free even when creator buy tax is configured", async function () {
+    const feed = await deploy("MockPriceFeed", 8, 200000000000n);
+    const curve = await deploy("NanoBondingCurve", admin.address, await feed.getAddress(), 0, 5000n * 10n ** 8n, [ZERO, ZERO, ZERO]);
+    const supply = E("1000000000");
+    const token = await deploy("NanoCurveToken", "Taxed Curve Asset", "TCA", supply, alice.address, await curve.getAddress(), admin.address, 500, 500, 200, [ZERO, ZERO, ZERO]);
+    await curve.bindToken(await token.getAddress(), false, alice.address);
+    const reserve = await ethers.getContractAt("NanoCurveBurnReserve", await curve.burnReserve());
+    const expectedReserve = supply / 100n;
+    expect(await token.balanceOf(await reserve.getAddress())).eq(expectedReserve);
+    expect(await reserve.fundedTokens()).eq(expectedReserve);
+    expect(await token.taxExempt(await reserve.getAddress())).eq(true);
+    expect(await token.walletExempt(await reserve.getAddress())).eq(true);
+  });
+
   it("burns only on strictly increasing net-reserve high-water milestones; reversible wash trades do not retrigger", async function () {
     const feed = await deploy("MockPriceFeed", 8, 200000000000n);
     const curve = await deploy("NanoBondingCurve", admin.address, await feed.getAddress(), 0, 5000n * 10n ** 8n, [ZERO, ZERO, ZERO]);
