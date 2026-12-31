@@ -61,7 +61,7 @@ contract NanoV3YieldAndSocialEngine is Ownable,ReentrancyGuard {
   wbnb=wrapped;usdt=stable;treasury=feeTreasury;dead=burnAddress;twapPublishers[msg.sender]=true;
   BRIDGE_DOMAIN_SEPARATOR=keccak256(abi.encode(keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"),keccak256("NanoSwap V3 Bridge"),keccak256("1"),block.chainid,address(this)));
  }
- function _fee(uint256 amount) internal returns(uint256 fee){fee=amount*SERVICE_FEE_BPS/BPS;if(fee>0){IERC20(wbnb).safeTransfer(treasury,fee);INanoV3YieldFeeSink(treasury).notifyFee(wbnb,fee);emit FeePaid(address(this),fee);}}
+ function _fee(uint256 amount) internal returns(uint256 fee){fee=Math.mulDiv(amount,SERVICE_FEE_BPS,BPS);if(fee>0){IERC20(wbnb).safeTransfer(treasury,fee);INanoV3YieldFeeSink(treasury).notifyFee(wbnb,fee);emit FeePaid(address(this),fee);}}
  // 1. ALM vault deposits and withdrawals; strategy rebalancing is manager-operated off-chain.
  function createAlmVault(address asset) external returns(uint256 id){require(asset.code.length>0,"ASSET");id=nextId++;vaults[id]=Vault(asset,msg.sender,0,0,true);emit VaultCreated(id,asset,msg.sender);}
  function depositAlm(uint256 id,uint128 amount) external nonReentrant returns(uint256 minted){Vault storage v=vaults[id];require(v.enabled&&amount>0,"VAULT");uint256 supply=v.totalShares;minted=supply==0?amount:uint256(amount)*supply/v.totalAssets;require(minted>0,"SHARES");IERC20(v.asset).safeTransferFrom(msg.sender,address(this),amount);v.totalAssets+=amount;v.totalShares+=uint128(minted);shares[id][msg.sender]+=minted;emit VaultDeposit(id,msg.sender,amount,minted);}
@@ -119,7 +119,7 @@ contract NanoV3YieldAndSocialEngine is Ownable,ReentrancyGuard {
  function setLeverageAdapter(address adapter) external onlyOwner {require(adapter.code.length>0,"ADAPTER");leverageAdapter=adapter;}
  function executeFlashLeverageLoop(uint256 id,uint256 initialAmount,uint8 loops) external nonReentrant returns(uint256 collateralValue,uint256 debtValue) {
   Vault storage v=vaults[id];require(v.enabled&&v.asset==wbnb&&leverageAdapter!=address(0)&&initialAmount>0&&loops>0&&loops<=5,"LEVERAGE");
-  uint256 beforeBalance=IERC20(wbnb).balanceOf(address(this));uint256 fee=initialAmount*SERVICE_FEE_BPS/BPS;if(fee>0){IERC20(wbnb).safeTransferFrom(msg.sender,treasury,fee);INanoV3YieldFeeSink(treasury).notifyFee(wbnb,fee);}IERC20(wbnb).safeTransferFrom(msg.sender,leverageAdapter,initialAmount);
+  uint256 beforeBalance=IERC20(wbnb).balanceOf(address(this));uint256 fee=Math.mulDiv(initialAmount,SERVICE_FEE_BPS,BPS);if(fee>0){IERC20(wbnb).safeTransferFrom(msg.sender,treasury,fee);INanoV3YieldFeeSink(treasury).notifyFee(wbnb,fee);}IERC20(wbnb).safeTransferFrom(msg.sender,leverageAdapter,initialAmount);
   (bool ok,bytes memory out)=leverageAdapter.call(abi.encodeWithSignature("executeLoop(address,uint256,uint8)",wbnb,initialAmount,loops));
   require(ok&&out.length==64,"ADAPTER_CALL");(collateralValue,debtValue)=abi.decode(out,(uint256,uint256));
   require(debtValue>0&&collateralValue*BPS/debtValue>=12_000&&collateralValue<=initialAmount*5,"HEALTH_FACTOR");
@@ -159,7 +159,7 @@ contract NanoV3YieldAndSocialEngine is Ownable,ReentrancyGuard {
  function settleBuybackAuction(uint256 id) external nonReentrant {
   BuybackAuction storage a=buybackAuctions[id];require(!a.settled&&a.deadline>0&&a.wbnbProceeds>0&&block.timestamp>=a.deadline,"BUYBACK");
   a.settled=true;IERC20(a.nano).safeTransfer(dead,a.nanoAmount);
-  uint256 fee=uint256(a.wbnbProceeds)*SERVICE_FEE_BPS/BPS;
+  uint256 fee=Math.mulDiv(uint256(a.wbnbProceeds),SERVICE_FEE_BPS,BPS);
   if(fee>0){IERC20(wbnb).safeTransfer(treasury,fee);INanoV3YieldFeeSink(treasury).notifyFee(wbnb,fee);}
   IERC20(wbnb).safeTransfer(a.seller,uint256(a.wbnbProceeds)-fee);
  }
