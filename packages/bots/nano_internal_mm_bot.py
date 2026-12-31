@@ -21,6 +21,7 @@ from generate_keeper_wallets import (
     mode_for_market,
     next_keeper_index,
     save_queue,
+    queue_lock,
 )
 
 LOG = logging.getLogger("nanoswap.mm")
@@ -35,8 +36,9 @@ ROUTER_ABI = [
 ]
 VAULT_ABI = [
     {"type":"function","name":"keeperSigner","stateMutability":"view","inputs":[],"outputs":[{"type":"address"}]},
-    {"type":"function","name":"keeperNonces","stateMutability":"view","inputs":[{"name":"keeper","type":"address"}],"outputs":[{"type":"uint256"}]},
-    {"type":"function","name":"executeSignedTriDexArbitrage","stateMutability":"nonpayable","inputs":[{"name":"keeper","type":"address"},{"name":"tokenA","type":"address"},{"name":"tokenB","type":"address"},{"name":"amountIn","type":"uint256"},{"name":"minProfit","type":"uint256"},{"name":"deadline","type":"uint256"},{"name":"nonce","type":"uint256"},{"name":"sig","type":"bytes"}],"outputs":[{"type":"uint256"}]}
+    {"type":"function","name":"strategies","stateMutability":"view","inputs":[{"name":"user","type":"address"},{"name":"token","type":"address"}],"outputs":[{"name":"wbnbBalance","type":"uint256"},{"name":"tokenInventory","type":"uint256"},{"name":"costBasisWbnb","type":"uint256"},{"name":"realizedProfit","type":"uint256"},{"name":"active","type":"bool"},{"name":"licensedTier","type":"uint8"}]},
+    {"type":"function","name":"executeStrategyTrade","stateMutability":"nonpayable","inputs":[{"name":"user","type":"address"},{"name":"token","type":"address"},{"name":"router","type":"address"},{"name":"buy","type":"bool"},{"name":"amountIn","type":"uint256"},{"name":"minOut","type":"uint256"}],"outputs":[{"type":"uint256"}]},
+    {"type":"event","name":"StrategyConfigured","anonymous":false,"inputs":[{"indexed":true,"name":"user","type":"address"},{"indexed":true,"name":"token","type":"address"},{"indexed":false,"name":"licensedTier","type":"uint8"},{"indexed":false,"name":"active","type":"bool"}]}
 ]
 CURVE_ABI = [
     {"type":"function","name":"buy","stateMutability":"payable","inputs":[{"name":"minNanoOut","type":"uint256"}],"outputs":[{"type":"uint256"}]}
@@ -110,8 +112,9 @@ def run_once(w3, mnemonic: str, execute: bool, available_gas_usd: float) -> dict
     launched=bool(token.functions.tradingLaunched().call())
     mode=mode_for_market(launched)
     active=active_keeper_count(available_gas_usd)
-    index,state=next_keeper_index(load_queue(),active)
-    save_queue(state)
+    with queue_lock():
+        index,state=next_keeper_index(load_queue(),active)
+        save_queue(state)
     keeper=derive_account(mnemonic,index)
     master=derive_account(mnemonic,0)
     result={"mode":mode,"keeperIndex":index,"keeper":keeper.address,"activeCount":active,"pacingSeconds":gas_scaled_pacing_seconds(available_gas_usd),"executed":False}
@@ -133,59 +136,56 @@ def run_once(w3, mnemonic: str, execute: bool, available_gas_usd: float) -> dict
     vault=w3.eth.contract(address=vault_address,abi=VAULT_ABI)
     if vault.functions.keeperSigner().call().lower()!=master.address.lower():
         raise RuntimeError("NanoMMVault keeperSigner does not match mnemonic account index 0")
-    token_in=Web3.to_checksum_address(os.getenv("KEEPER_TOKEN_IN",os.environ["NANO_TOKEN_ADDRESS"]))
-    token_out=Web3.to_checksum_address(os.getenv("KEEPER_TOKEN_OUT",os.environ["NANO_WBNB_ADDRESS"]))
-    amount=int(os.getenv("KEEPER_MAX_SWAP_AMOUNT","0"))
-    if amount<=0:
-        amount=w3.eth.contract(address=token_in,abi=ERC20_ABI).functions.balanceOf(vault_address).call()
-    if amount<=0:
-        result["reason"]="NanoMMVault has no configured input-token balance"
+    from_block=int(os.getenv("NANO_MM_VAULT_DEPLOY_BLOCK","0"))
+    configured=vault.events.StrategyConfigured().get_logs(from_block=from_block,to_block="latest")
+    # Latest event per (owner, token) is the source of discovery; the mapping is authoritative.
+    latest={}
+    for event in configured:
+        owner=Web3.to_checksum_address(event["args"]["user"])
+        ca=Web3.to_checksum_address(event["args"]["token"])
+        latest[(owner,ca)]=event["args"]
+    strategies=[]
+    for (owner,ca),_event in latest.items():
+        ledger=vault.functions.strategies(owner,ca).call()
+        wbnb_balance,token_inventory,_basis,_profit,is_active,tier=ledger
+        if is_active and tier>0 and (wbnb_balance>0 or token_inventory>0):
+            strategies.append((owner,ca,int(wbnb_balance),int(token_inventory),int(tier)))
+    if not strategies:
+        result["reason"]="No active funded (user, token) strategies discovered from vault events"
         return result
-    router_values=[
+    # Deterministic rotation across discovered customer strategies; the keeper queue is independently randomized.
+    strategy_index=(int(time.time())//max(1,int(result["pacingSeconds"])))%len(strategies)
+    owner,token_ca,wbnb_balance,token_inventory,tier=strategies[strategy_index]
+    routers=[(name,Web3.to_checksum_address(address)) for name,address in [
         ("nano",os.getenv("NANO_NANOSWAP_ROUTER","")),
         ("pancakeswap",os.getenv("NANO_PANCAKE_ROUTER","")),
-        ("biswap",os.getenv("NANO_BISWAP_ROUTER","")),
-    ]
-    venues=[]
-    path=[token_in,token_out]
-    for name,address in router_values:
-        if not address:
-            continue
-        router_address=Web3.to_checksum_address(address)
+        ("biswap",os.getenv("NANO_BISWAP_ROUTER",""))] if address]
+    wbnb=Web3.to_checksum_address(os.environ["NANO_WBNB_ADDRESS"])
+    buy=wbnb_balance>0 and (token_inventory==0 or os.getenv("KEEPER_PREFER_BUY","0")=="1")
+    token_in,token_out=(wbnb,token_ca) if buy else (token_ca,wbnb)
+    available=wbnb_balance if buy else token_inventory
+    amount_cap=int(os.getenv("KEEPER_MAX_SWAP_AMOUNT","0"))
+    amount=min(available,amount_cap) if amount_cap>0 else available
+    if amount<=0:
+        result["reason"]="Selected strategy has no spendable balance"
+        return result
+    quotes=[]
+    for name,address in routers:
         try:
-            router=w3.eth.contract(address=router_address,abi=ROUTER_ABI)
-            buy_quote=router.functions.getAmountsOut(amount,path).call()[-1]
-            venues.append((name,router_address,router,buy_quote))
+            router=w3.eth.contract(address=address,abi=ROUTER_ABI)
+            quoted=int(router.functions.getAmountsOut(amount,[token_in,token_out]).call()[-1])
+            quotes.append((quoted,name,address))
         except Exception as exc:
-            LOG.warning("Venue quote failed venue=%s error=%s",name,type(exc).__name__)
-    if not venues:
-        result["reason"]="No DEX venue returned a valid buy quote"
+            LOG.warning("Strategy quote failed venue=%s error=%s",name,type(exc).__name__)
+    if not quotes:
+        result["reason"]="No DEX venue returned a valid strategy quote"
         return result
-    best_buy=max(venues,key=lambda item:item[3])
-    best_buy_out=best_buy[3]
-    reverse_path=[token_out,token_in]
-    sell_quotes=[]
-    for name,address,router,_ in venues:
-        try:
-            sell_quote=router.functions.getAmountsOut(best_buy_out,reverse_path).call()[-1]
-            sell_quotes.append((sell_quote,name,address))
-        except Exception as exc:
-            LOG.warning("Reverse venue quote failed venue=%s error=%s",name,type(exc).__name__)
-    if not sell_quotes:
-        result["reason"]="No DEX venue returned a valid reverse quote"
-        return result
-    best_sell=max(sell_quotes,key=lambda item:item[0])
-    min_profit=max(1,amount*int(os.getenv("KEEPER_MIN_PROFIT_BPS","25"))//10_000)
-    if best_sell[0] < amount+min_profit:
-        result.update({"reason":"No profitable cross-DEX round trip","bestBuyVenue":best_buy[0],"bestSellVenue":best_sell[1],"estimatedProfit":best_sell[0]-amount})
-        return result
-    deadline=int(time.time())+180
-    nonce=vault.functions.keeperNonces(keeper.address).call()
-    message={"keeper":keeper.address,"tokenA":token_in,"tokenB":token_out,"amountIn":amount,"minProfit":min_profit,"deadline":deadline,"nonce":nonce}
-    signature=sign_arbitrage(master,w3.eth.chain_id,vault_address,message)
-    result.update({"action":"signed_tri_dex_arbitrage","buyVenue":best_buy[0],"sellVenue":best_sell[1],"amountIn":amount,"quotedBuyOut":best_buy_out,"quotedSellOut":best_sell[0],"minProfit":min_profit,"nonce":nonce})
+    quoted,name,router_address=max(quotes,key=lambda row:row[0])
+    slippage_bps=int(os.getenv("KEEPER_SLIPPAGE_BPS","100"))
+    min_out=quoted*(10_000-slippage_bps)//10_000
+    result.update({"action":"isolated_strategy_buy" if buy else "isolated_strategy_sell","strategyOwner":owner,"token":token_ca,"licensedTier":tier,"router":router_address,"amountIn":amount,"quotedOut":quoted,"minOut":min_out,"discoveredStrategies":len(strategies)})
     if execute:
-        receipt=signed_send(w3,keeper,vault.functions.executeSignedTriDexArbitrage(keeper.address,token_in,token_out,amount,min_profit,deadline,nonce,signature))
+        receipt=signed_send(w3,keeper,vault.functions.executeStrategyTrade(owner,token_ca,router_address,buy,amount,min_out))
         result.update({"executed":True,"transactionHash":receipt.transactionHash.hex(),"blockNumber":receipt.blockNumber})
     return result
 
