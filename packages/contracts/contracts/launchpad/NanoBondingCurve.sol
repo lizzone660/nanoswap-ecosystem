@@ -33,7 +33,7 @@ contract NanoCurveToken is ERC20 {
  }
  function setBurnReserve(address reserve) external {
   require(msg.sender==curve&&burnReserve==address(0)&&reserve.code.length>0,"BURN_RESERVE");
-  burnReserve=reserve;
+  burnReserve=reserve;taxExempt[reserve]=true;walletExempt[reserve]=true;verifiedInfrastructureExempt[reserve]=true;
  }
  function burnFromReserve(uint256 amount) external {
   require(msg.sender==burnReserve&&burnReserve!=address(0)&&amount>0,"BURN_ONLY");
