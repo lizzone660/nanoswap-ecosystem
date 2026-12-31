@@ -403,6 +403,7 @@ async function main() {
   const lifetimeLicenseFee = await creatorSuite.feeInWei(2500n * 10n ** 8n);
   await (await creatorSuite.connect(admin).purchaseBotSourceLicense({ value: lifetimeLicenseFee })).wait();
   const pancakeBotRouter = await at("NanoDexRouter", d.routers.pancakeswap);
+  await (await wbnb.connect(admin).deposit({ value: E("0.8") })).wait();
   for (let index = 0; index < botTokens.length; index++) {
     const item = botTokens[index];
     const allocation = E("0.003") + BigInt(index) * E("0.001");
@@ -416,7 +417,7 @@ async function main() {
     let mode = "heartbeat";
     if (index > 0) {
       // Raise PancakeSwap's local price, then buy on NanoSwap and sell into the stronger venue.
-      const priceImpactBuy = E("0.1");
+      const priceImpactBuy = E("0.4");
       await (await wbnb.connect(admin).approve(d.routers.pancakeswap, priceImpactBuy)).wait();
       await (await pancakeBotRouter.connect(admin).swapExactTokensForTokens(
         priceImpactBuy, 1, [d.external.wbnb, item.token], d.treasury, await deadline()
