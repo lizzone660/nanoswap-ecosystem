@@ -154,7 +154,6 @@ contract NanoBondingCurve is Ownable,ReentrancyGuard {
    burnReserve.burnForMilestone(milestone,amount);
   }
  }
- }
  function sell(uint256 amount,uint256 minBnbOut) external nonReentrant returns(uint256 out) {
   require(!graduated&&token!=address(0)&&amount>0,"STATE");require(lastBuyBlock[msg.sender]!=block.number,"SAME_BLOCK_DUMP");uint256 beforeBal=IERC20(token).balanceOf(address(this));IERC20(token).safeTransferFrom(msg.sender,address(this),amount);uint256 curveTokens=IERC20(token).balanceOf(address(this))-beforeBal;
   require(curveTokens>0,"ZERO_CURVE_INPUT");uint256 grossBnb=quoteSell(curveTokens);uint256 fee=Math.mulDiv(grossBnb,curveFeeBps,BPS);out=grossBnb-fee;
