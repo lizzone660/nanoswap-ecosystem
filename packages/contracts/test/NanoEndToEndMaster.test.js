@@ -269,18 +269,18 @@ it("caps swapback at 0.25% of pool reserve and rejects invalid pairs, over-impac
   });
 
   describe("E. Promo launchpad #1â#201 boundary and creator suite", function () {
-    it("enforces free promo economics through index 50 and paid economics from index 51", async function () {
+    it("enforces free promo economics through index 5,999 and paid economics from index 6,000", async function () {
       const feed = await deploy("MockPriceFeed", 8, 200000000000n);
       const sink = await deploy("MockFeeSink");
       const launch = await deploy("NanoLaunchpad", await sink.getAddress(), await feed.getAddress(), [owner.address, alice.address, bob.address]);
   const curveTokenDeployer0 = await deploy("NanoCurveTokenDeployer");
   await launch.setTokenDeployer(await curveTokenDeployer0.getAddress());
-      expect(await launch.PROMO_COUNT()).eq(50n);
+      expect(await launch.PROMO_COUNT()).eq(5999n);
       expect(await launch.FREE_PER_WALLET()).eq(2n);
       expect(await launch.curveFeeBpsForIndex(1)).eq(0n);
-      expect(await launch.curveFeeBpsForIndex(50)).eq(0n);
-      expect(await launch.curveFeeBpsForIndex(51)).eq(25n);
-      expect(await launch.curveFeeBpsForIndex(5999)).eq(25n);
+      expect(await launch.curveFeeBpsForIndex(5999)).eq(0n);
+      expect(await launch.curveFeeBpsForIndex(6000)).eq(25n);
+      expect(await launch.curveFeeBpsForIndex(5999)).eq(0n);
       expect(await launch.migrationFeeUsdE8ForIndex(50)).eq(5000000000n);
       expect(await launch.migrationFeeUsdE8ForIndex(51)).eq(5000000000n);
       const minBuy = await launch.minimumDevBuyWei();
@@ -463,21 +463,15 @@ it("gives zero cashback eligibility to zero-fee stablecoin routes and enforces H
       await expect(splitter.connect(bob).claimDevRevenue()).revertedWith("ADMIN_ONLY");
     });
 
-    it("restricts MM vault rebalancing to owner/keepers and allowlisted routers", async function () {
+    it("removes legacy shared-reserve rebalancing in favor of isolated (user, token) strategies", async function () {
       const nano = await deploy("MockERC20", "NANO", "NANO", 18);
       const wbnb = await deploy("MockWBNB");
       const sink = await deploy("MockFeeSink");
-      const router = await deploy("MockV2Router");
-      const other = await deploy("MockV2Router");
+      const router = await deploy("MockArbitrageRouter");
       const vault = await deploy("NanoMMVault", await sink.getAddress(), await nano.getAddress(), await wbnb.getAddress(), await router.getAddress(), await router.getAddress(), await router.getAddress());
-      await nano.transfer(await vault.getAddress(), E("10"));
-      await wbnb.deposit({ value: E("10") });
-      await wbnb.transfer(await router.getAddress(), E("10"));
-      await expect(vault.connect(alice).rebalanceSwap(await router.getAddress(), await nano.getAddress(), await wbnb.getAddress(), E("1"), 1, await deadline(300))).revertedWith("KEEPER");
-      await expect(vault.rebalanceSwap(await other.getAddress(), await nano.getAddress(), await wbnb.getAddress(), E("1"), 1, await deadline(300))).revertedWith("ROUTER_NOT_ALLOWED");
-      await vault.setKeeper(alice.address, true);
-      await vault.connect(alice).rebalanceSwap(await router.getAddress(), await nano.getAddress(), await wbnb.getAddress(), E("1"), 1, await deadline(300));
-      expect(await wbnb.balanceOf(await vault.getAddress())).gt(0n);
+      expect(vault.interface.fragments.some(f => f.type === "function" && f.name === "rebalanceSwap")).eq(false);
+      expect(vault.interface.fragments.some(f => f.type === "function" && f.name === "allocateTokenReserve")).eq(false);
+      expect(vault.interface.fragments.some(f => f.type === "function" && f.name === "executeStrategyTrade")).eq(true);
     });
   });
 });
