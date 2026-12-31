@@ -9,7 +9,7 @@ interface INanoCurveTokenDeployer { function deploy(string calldata name_,string
 /// @custom:website https://nanoswapp.netlify.app
 contract NanoLaunchpad is Ownable,Pausable,ReentrancyGuard {
  uint256 public constant PROMO_COUNT=500;uint256 public constant PROMO_MIN_INITIAL_BUY_USD_E8=0;
- string public constant PLATFORM_URL = "https://nanoswapp.netlify.app";uint256 public constant FREE_PER_WALLET=2;uint256 public constant MIN_DEV_BUY_USD_E8=100_000_000;
+ string public constant PLATFORM_URL = "https://nanoswapp.netlify.app";uint256 public constant FREE_PER_WALLET=2;uint256 public constant MIN_DEV_BUY_USD_E8=1_000_000_000;
  uint256 public totalCreated;address public treasury;address public immutable priceFeed;address public tokenDeployer;address public creatorSuite;address[3] public adapters;mapping(address=>uint256) public freeCreated;address[] public curves;
  event CurveCreated(address indexed creator,address indexed token,address curve,uint256 index,bool promo);event DexSelection(address indexed curve,uint8 selectedDexMask);
  event TokenLaunched(address indexed creator,address indexed token,address indexed curve,uint256 index,bool promo,string platformUrl);

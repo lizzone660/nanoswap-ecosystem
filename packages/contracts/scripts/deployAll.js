@@ -10,9 +10,10 @@ async function main(){
  const deploymentBalanceBefore=await ethers.provider.getBalance(deployer.address);
  const local=["hardhat","localhost"].includes(hre.network.name)&&currentChainId!==56n;
  let wbnb,usdt,usdc,pancake,biswap,feed;
- if(currentChainId===56n&&!env.NANO_ADMIN_PROFIT_WALLET)throw new Error("NANO_ADMIN_PROFIT_WALLET is required for BSC mainnet ownership handoff");
- if(currentChainId===56n&&!env.NANO_KEEPER_SIGNER_ADDRESS)throw new Error("NANO_KEEPER_SIGNER_ADDRESS is required and must match MASTER_KEEPER_MNEMONIC account index 0");
- const admin=env.NANO_ADMIN_PROFIT_WALLET?ethers.getAddress(env.NANO_ADMIN_PROFIT_WALLET):deployer.address;
+ const productionNetwork=["bscMainnet","bscTestnet"].includes(hre.network.name);
+ if(productionNetwork&&!env.ADMIN_PROFIT_WALLET)throw new Error("ADMIN_PROFIT_WALLET is required for BSC ownership handoff");
+ if(currentChainId===56n&&!env.NANO_KEEPER_SIGNER_ADDRESS)throw new Error("NANO_KEEPER_SIGNER_ADDRESS is required and must match the configured keeper signer");
+ const admin=env.ADMIN_PROFIT_WALLET?ethers.getAddress(env.ADMIN_PROFIT_WALLET):deployer.address;
  if(local){
   wbnb=(await deploy("MockWBNB")).target;
   usdt=(await deploy("MockERC20","Tether USD","USDT",18)).target;

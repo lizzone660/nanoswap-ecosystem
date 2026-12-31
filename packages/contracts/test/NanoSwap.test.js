@@ -49,7 +49,7 @@ describe("NanoSwap Milestone 2",function(){
   const l=await deployMock("NanoLaunchpad",sink,await feed.getAddress(),[await a0.getAddress(),await a1.getAddress(),await a2.getAddress()]);
   const curveTokenDeployer1 = await deployMock("NanoCurveTokenDeployer");
   await l.setTokenDeployer(await curveTokenDeployer1.getAddress());
-  const before=await ethers.provider.getBalance(sink);const tx=await l.createToken("Graduate","GRD",E("1000000000"),0,0,0,{value:E("24")});const receipt=await tx.wait();
+  await ethers.provider.send("hardhat_setStorageAt",[await l.getAddress(),ethers.toBeHex(0,32),ethers.toBeHex(500,32)]);await ethers.provider.send("evm_mine",[]);expect(await l.totalCreated()).eq(500n);expect(await l.minimumDevBuyWei()).eq(E("0.005"));const before=await ethers.provider.getBalance(sink);const tx=await l.createToken("Graduate","GRD",E("1000000000"),0,0,0,{value:E("24.2")});const receipt=await tx.wait();
   const event=receipt.logs.map(x=>{try{return l.interface.parseLog(x)}catch{return null}}).find(x=>x&&x.name==="CurveCreated");const curve=await ethers.getContractAt("NanoBondingCurve",event.args.curve);const token=await ethers.getContractAt("NanoCurveToken",event.args.token);
   expect(await curve.graduated()).eq(true);expect(await token.balanceOf(await curve.getAddress())).eq(0);
   const p=await ethers.getContractAt("NanoDexPair",await f.getPair(await token.getAddress(),await wb.getAddress()));expect(await p.balanceOf(DEAD)).gt(0);
@@ -68,7 +68,7 @@ describe("NanoSwap Milestone 2",function(){
   const curveTokenDeployer2 = await deployMock("NanoCurveTokenDeployer");
   await l.setTokenDeployer(await curveTokenDeployer2.getAddress());
   const value=await l.minimumPromoDevBuyWei();const tx=await l.connect(alice).createToken("Pause Safe","PS",E("1000000000"),0,0,10000,{value});const rc=await tx.wait();const ev=rc.logs.map(x=>{try{return l.interface.parseLog(x)}catch{return null}}).find(x=>x&&x.name==="CurveCreated");const curve=await ethers.getContractAt("NanoBondingCurve",ev.args.curve);const token=await ethers.getContractAt("NanoCurveToken",ev.args.token);
-  const amount=(await token.balanceOf(alice.address))/50n;await token.connect(alice).approve(await curve.getAddress(),amount);await l.pause();await curve.connect(alice).sell(amount,0);expect(await l.paused()).eq(true);
+  await curve.connect(alice).buy(0,{value:E("0.02")});const amount=(await token.balanceOf(alice.address))/50n;await token.connect(alice).approve(await curve.getAddress(),amount);await l.pause();await curve.connect(alice).sell(amount,0);expect(await l.paused()).eq(true);
  });
    it("leaves ordinary and exempt-wallet transfers untaxed and routes the universal 0.8% DEX tax to treasury",async()=>{
    const n=await deployMock("NanoToken",treasurySigner.address,E("10000"));await n.setTaxExempt(bob.address,true);await n.transfer(alice.address,E("1000"));

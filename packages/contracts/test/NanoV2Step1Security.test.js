@@ -119,6 +119,7 @@ describe("NanoSwap V2 Step 1 — permanent anti-dump and execution protections",
     const factory = await deploy("NanoDexFactory", await sink.getAddress());
     const router = await deploy("NanoDexRouter", await factory.getAddress(), await wbnb.getAddress());
     await factory.createPair(await token.getAddress(), await wbnb.getAddress());
+    const pair = await ethers.getContractAt("NanoDexPair", await factory.getPair(await token.getAddress(), await wbnb.getAddress()));
     await token.approve(await router.getAddress(), E("1000000"));
     await wbnb.deposit({ value: E("10") });
     await wbnb.approve(await router.getAddress(), E("10"));

@@ -232,7 +232,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Deploy and verify contracts
         env:
-          PRIVATE_KEY: ${{ secrets.PRIVATE_KEY }}
+          DEPLOYER_PRIVATE_KEY: ${{ secrets.DEPLOYER_PRIVATE_KEY }}
           BSCSCAN_API_KEY: ${{ secrets.BSCSCAN_API_KEY }}
           NANO_WBNB_ADDRESS: ${{ secrets.NANO_WBNB_ADDRESS }}
           NANO_USDT_ADDRESS: ${{ secrets.NANO_USDT_ADDRESS }}
@@ -240,9 +240,11 @@ jobs:
           NANO_PANCAKE_ROUTER: ${{ secrets.NANO_PANCAKE_ROUTER }}
           NANO_BISWAP_ROUTER: ${{ secrets.NANO_BISWAP_ROUTER }}
           NANO_BNB_USD_FEED: ${{ secrets.NANO_BNB_USD_FEED }}
-          NANO_ADMIN_PROFIT_WALLET: ${{ secrets.NANO_ADMIN_PROFIT_WALLET }}
+          ADMIN_PROFIT_WALLET: ${{ secrets.ADMIN_PROFIT_WALLET }}
           NANO_KEEPER_SIGNER_ADDRESS: ${{ secrets.NANO_KEEPER_SIGNER_ADDRESS }}
           NANO_KEEPER_ADDRESS: ${{ secrets.NANO_KEEPER_ADDRESS }}
+          NANO_KEEPER_ADDRESSES: ${{ secrets.NANO_KEEPER_ADDRESSES }}
+          NANO_KEEPER_GAS_RESERVE_ADDRESS: ${{ secrets.NANO_KEEPER_GAS_RESERVE_ADDRESS }}
           NANO_CEX_HOT_WALLETS: ${{ secrets.NANO_CEX_HOT_WALLETS }}
         run: pnpm exec hardhat run scripts/deployAll.js --network ${{ inputs.network }}
       - name: Commit generated deployment addresses

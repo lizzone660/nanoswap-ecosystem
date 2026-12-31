@@ -2,7 +2,7 @@ require("@nomicfoundation/hardhat-toolbox");
 // Explicitly register Chai matchers for revert and BigInt assertions in every Hardhat test process.
 require("@nomicfoundation/hardhat-chai-matchers");
 require("dotenv").config();
-const key=process.env.PRIVATE_KEY||"";
+const key=process.env.DEPLOYER_PRIVATE_KEY||process.env.PRIVATE_KEY||"";
 const accounts=[key,process.env.PRIVATE_KEY_2].filter(Boolean);
 const forkUrl=process.env.BSC_FORK_URL||process.env.BSC_MAINNET_RPC_URL||"";
 const localRpcUrl=process.env.HARDHAT_LOCAL_RPC_URL||"http://127.0.0.1:8545";
