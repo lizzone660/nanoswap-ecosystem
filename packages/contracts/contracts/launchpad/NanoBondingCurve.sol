@@ -191,7 +191,7 @@ contract NanoBondingCurve is Ownable,ReentrancyGuard {
   emit Graduated(fee,liquidity);
  }
  receive() external payable {}
-
+}
 
 contract NanoCurveBurnReserve {
  using SafeERC20 for IERC20;
@@ -215,5 +215,4 @@ contract NanoCurveBurnReserve {
   if(amount>0){burnedTokens+=amount;INanoCurveTokenBurnHooks(token).burnFromReserve(amount);}
   emit MilestoneBurned(milestone,amount,burnedTokens);
  }
-}
 }
