@@ -12,7 +12,8 @@ async function main(){
  let wbnb,usdt,usdc,pancake,biswap,feed;
  const productionNetwork=["bscMainnet","bscTestnet"].includes(hre.network.name);
  if(productionNetwork&&!env.ADMIN_PROFIT_WALLET)throw new Error("ADMIN_PROFIT_WALLET is required for BSC ownership handoff");
- if(currentChainId===56n&&!env.NANO_KEEPER_SIGNER_ADDRESS)throw new Error("NANO_KEEPER_SIGNER_ADDRESS is required and must match the configured keeper signer");
+ if(hre.network.name==="bscMainnet"&&currentChainId!==56n)throw new Error("bscMainnet must resolve to chain ID 56");
+ if(hre.network.name==="bscTestnet"&&currentChainId!==97n)throw new Error("bscTestnet must resolve to chain ID 97");
  const admin=env.ADMIN_PROFIT_WALLET?ethers.getAddress(env.ADMIN_PROFIT_WALLET):deployer.address;
  if(local){
   wbnb=(await deploy("MockWBNB")).target;
@@ -22,11 +23,14 @@ async function main(){
   async function localVenue(){const feeSink=await deploy("MockFeeSink");const f=await deploy("NanoDexFactory",feeSink.target);const r=await deploy("NanoDexRouter",f.target,wbnb);return r.target;}
   pancake=await localVenue();biswap=await localVenue();
  }else{
+  const mainnetDefaults={NANO_WBNB_ADDRESS:"0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c",NANO_USDT_ADDRESS:"0x55d398326f99059fF775485246999027B3197955",NANO_USDC_ADDRESS:"0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d",NANO_PANCAKE_ROUTER:"0x10ED43C718714eb63d5aA57B78B54704E256024E",NANO_BISWAP_ROUTER:"0x3a6d8cA21D1CF76F653A67577FA0D27453350dD8",NANO_BNB_USD_FEED:"0x0567F2323251f0Aab15c8dFb1967E4e8A7D42aeE"};
+  const configured=currentChainId===56n?mainnetDefaults:{};
+  const value=k=>env[k]||configured[k];
   const required=["NANO_WBNB_ADDRESS","NANO_USDT_ADDRESS","NANO_USDC_ADDRESS","NANO_PANCAKE_ROUTER","NANO_BISWAP_ROUTER","NANO_BNB_USD_FEED"];
-  for(const k of required)if(!env[k])throw new Error("Missing environment variable "+k);
-  wbnb=ethers.getAddress(env.NANO_WBNB_ADDRESS);usdt=ethers.getAddress(env.NANO_USDT_ADDRESS);
-  pancake=ethers.getAddress(env.NANO_PANCAKE_ROUTER);biswap=ethers.getAddress(env.NANO_BISWAP_ROUTER);feed=ethers.getAddress(env.NANO_BNB_USD_FEED);
-  usdc=ethers.getAddress(env.NANO_USDC_ADDRESS);
+  for(const k of required)if(!value(k))throw new Error("Missing environment variable "+k+" (BSC Testnet requires explicit network-specific addresses)");
+  wbnb=ethers.getAddress(value("NANO_WBNB_ADDRESS"));usdt=ethers.getAddress(value("NANO_USDT_ADDRESS"));
+  pancake=ethers.getAddress(value("NANO_PANCAKE_ROUTER"));biswap=ethers.getAddress(value("NANO_BISWAP_ROUTER"));feed=ethers.getAddress(value("NANO_BNB_USD_FEED"));
+  usdc=ethers.getAddress(value("NANO_USDC_ADDRESS"));
  }
  const nonce=await deployer.getNonce(),treasuryPred=ethers.getCreateAddress({from:deployer.address,nonce}),nanoPred=ethers.getCreateAddress({from:deployer.address,nonce:nonce+1});
  const treasury=await deploy("NanoTreasurySplitter",admin,nanoPred,usdt);
