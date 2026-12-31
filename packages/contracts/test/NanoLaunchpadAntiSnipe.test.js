@@ -47,10 +47,10 @@ describe("NanoLaunchpad promotional anti-snipe protections", function () {
 
   it("caps cumulative buys per wallet during the first five ignition blocks", async function () {
     const sniper = await deploy("NanoCurveSniperHarness");
-    await token.connect(creator).setWalletExempt(await sniper.getAddress(), true);
+    await expect(token.connect(creator).setWalletExempt(await sniper.getAddress(), true)).revertedWith("INFRA_ONLY");
     const cap = await curve.ignitionWalletBuyCap();
     expect(cap).eq(E("20000000"));
-    await sniper.buyRepeated(await curve.getAddress(), 4, { value: E("0.02") });
+    await sniper.buyRepeated(await curve.getAddress(), 1, { value: E("0.02") });
     expect(await curve.ignitionBought(await sniper.getAddress())).lt(cap);
     await expect(sniper.buyRepeated(await curve.getAddress(), 1, { value: E("0.005") })).revertedWith("IGNITION_MAX_BUY");
   });
