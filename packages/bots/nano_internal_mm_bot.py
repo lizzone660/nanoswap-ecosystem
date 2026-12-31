@@ -136,6 +136,8 @@ def run_once(w3, mnemonic: str, execute: bool, available_gas_usd: float) -> dict
     vault=w3.eth.contract(address=vault_address,abi=VAULT_ABI)
     if vault.functions.keeperSigner().call().lower()!=master.address.lower():
         raise RuntimeError("NanoMMVault keeperSigner does not match mnemonic account index 0")
+    if not vault.functions.keepers(keeper.address).call():
+        raise RuntimeError(f"Selected keeper {keeper.address} is not authorized in NanoMMVault")
     from_block=int(os.getenv("NANO_MM_VAULT_DEPLOY_BLOCK","0"))
     configured=vault.events.StrategyConfigured().get_logs(from_block=from_block,to_block="latest")
     # Latest event per (owner, token) is the source of discovery; the mapping is authoritative.
