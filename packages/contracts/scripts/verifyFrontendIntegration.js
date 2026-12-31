@@ -44,9 +44,9 @@ const adminChecks = [
   ["v3.singletonPool", admin.v3.singletonPool, deployment.v3.singletonPool], ["v3.derivatives", admin.v3.derivativesAndIntents, deployment.v3.derivativesAndIntents],
   ["v3.yield", admin.v3.yieldAndSocialEngine, deployment.v3.yieldAndSocialEngine]
 ];
+for (const [label, a, b] of adminChecks) same(`admin.${label}`, a, b);
 addressMappings = webChecks.length + adminChecks.length;
 }
-for (const [label, a, b] of adminChecks) same(`admin.${label}`, a, b);
 
 const artifactsRoot = path.join(root, "artifacts/contracts");
 const artifactByName = new Map();
