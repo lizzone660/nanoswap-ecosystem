@@ -169,6 +169,7 @@ describe("NanoSwap V2 Step 1 — permanent anti-dump and execution protections",
     const curveTokenDeployer0 = await deploy("NanoCurveTokenDeployer");
     await launchpad.setTokenDeployer(await curveTokenDeployer0.getAddress());
     const suite = await deploy("NanoCreatorSuite", await launchpad.getAddress(), await splitter.getAddress());
+    await launchpad.setCreatorSuite(await suite.getAddress());
     const lifetimeFee = await suite.feeInWei(2500n * 10n ** 8n);
     const monthlyFee = await suite.feeInWei(1999n * 10n ** 8n);
     expect(lifetimeFee).eq(E("1.25"));
