@@ -29,7 +29,7 @@ contract NanoMMVault is Ownable,ReentrancyGuard {
  address public keeperSigner; mapping(address=>bool) public keepers;
  struct Strategy { uint256 wbnbBalance; uint256 tokenInventory; uint256 costBasisWbnb; uint256 realizedProfit; bool active; uint8 licensedTier; }
  mapping(address=>mapping(address=>Strategy)) public strategies;
- mapping(address=>bool) public licenseManagers;
+ mapping(address=>bool) public licenseManagers; mapping(address=>mapping(address=>uint64)) public strategyLicenseExpiry;
  event StrategyConfigured(address indexed user,address indexed token,uint8 licensedTier,bool active);
  event StrategyFunded(address indexed user,address indexed token,uint256 wbnbAmount,uint256 tokenAmount);
  event StrategyWithdrawn(address indexed user,address indexed token,uint256 wbnbAmount,uint256 tokenAmount);
@@ -45,13 +45,22 @@ contract NanoMMVault is Ownable,ReentrancyGuard {
  function domainSeparator() public view returns(bytes32){return keccak256(abi.encode(DOMAIN_TYPEHASH,NAME_HASH,VERSION_HASH,block.chainid,address(this)));}
  function setLicenseManager(address manager,bool allowed) external onlyOwner {require(manager!=address(0),"MANAGER");licenseManagers[manager]=allowed;}
  function setStrategyLicense(address user,address token,uint8 licensedTier) external {
+  require(licensedTier==2,"LICENSE_EXPIRY_REQUIRED");
+  _setStrategyLicense(user,token,licensedTier,0);
+ }
+ function setStrategyLicense(address user,address token,uint8 licensedTier,uint64 expiresAt) external {
+  require((licensedTier==1&&expiresAt>block.timestamp)||(licensedTier==2&&expiresAt==0),"LICENSE_EXPIRY");
+  _setStrategyLicense(user,token,licensedTier,expiresAt);
+ }
+ function _setStrategyLicense(address user,address token,uint8 licensedTier,uint64 expiresAt) private {
   require(msg.sender==owner()||licenseManagers[msg.sender],"LICENSE_MANAGER");
-  require(user!=address(0)&&token!=address(0)&&token!=wbnb&&token.code.length>0&&licensedTier>0&&licensedTier<=3,"STRATEGY_ARGS");
-  strategies[user][token].licensedTier=licensedTier;
+  require(user!=address(0)&&token!=address(0)&&token!=wbnb&&token.code.length>0&&licensedTier>0&&licensedTier<=2,"STRATEGY_ARGS");
+  strategies[user][token].licensedTier=licensedTier;strategyLicenseExpiry[user][token]=expiresAt;
   emit StrategyConfigured(user,token,licensedTier,strategies[user][token].active);
  }
+ function _licenseActive(address user,address token,uint8 tier) private view returns(bool){return tier==2||(tier==1&&strategyLicenseExpiry[user][token]>block.timestamp);}
  function configureStrategy(address token,bool active) external {
-  Strategy storage s=strategies[msg.sender][token];require(s.licensedTier>0,"UNLICENSED");s.active=active;
+  Strategy storage s=strategies[msg.sender][token];require(s.licensedTier>0,"UNLICENSED");require(_licenseActive(msg.sender,token,s.licensedTier),"LICENSE_EXPIRED");s.active=active;
   emit StrategyConfigured(msg.sender,token,s.licensedTier,active);
  }
  function depositStrategy(address token,uint256 wbnbAmount,uint256 tokenAmount) external nonReentrant {
@@ -71,7 +80,7 @@ contract NanoMMVault is Ownable,ReentrancyGuard {
  }
  function executeStrategyTrade(address user,address token,address router,bool buy,uint256 amountIn,uint256 minOut) external onlyKeeper nonReentrant returns(uint256 amountOut) {
   require(user!=address(0)&&token!=address(0)&&token!=wbnb&&_allowedRouter(router)&&amountIn>0,"STRATEGY_TRADE_ARGS");
-  Strategy storage s=strategies[user][token];require(s.active&&s.licensedTier>0,"STRATEGY_INACTIVE");
+  Strategy storage s=strategies[user][token];require(s.active&&s.licensedTier>0,"STRATEGY_INACTIVE");require(_licenseActive(user,token,s.licensedTier),"LICENSE_EXPIRED");
   address input=buy?wbnb:token;address output=buy?token:wbnb;
   if(buy){require(amountIn<=s.wbnbBalance,"STRATEGY_WBNB");}else{require(amountIn<=s.tokenInventory,"STRATEGY_TOKEN");}
   uint256 beforeOut=IERC20(output).balanceOf(address(this));
