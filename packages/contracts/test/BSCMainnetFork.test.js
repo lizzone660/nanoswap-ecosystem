@@ -145,11 +145,14 @@ describe("BSCMainnetFork — real BSC dependencies, deployment gas and end-to-en
 
   it("graduates canonical NANO at $136k, pays $35k to the developer and funds all three LP venues with $101k of WBNB/NANO liquidity", async function () {
     const target = await controller.targetBnbWei();
-    // Exact minimum gross amount for net = gross - floor(gross / 100), without a wei-by-wei search.
-    const gross = target === 0n ? 0n : (100n * (target - 1n)) / 99n + 1n;
-    expect(gross - gross / 100n).gte(target);
-    if (gross > 0n) expect((gross - 1n) - (gross - 1n) / 100n).lt(target);
-    expect(gross - gross / 100n).eq(target);
+    const reserveBeforeGraduation = await controller.reserveWei();
+    const remaining = target - reserveBeforeGraduation;
+    const pendingDeveloperCurveFees = await controller.pendingCurveFees();
+    // The treasury's $10 startup seed has already advanced the canonical curve; buy only the remaining reserve.
+    const gross = remaining === 0n ? 0n : (100n * (remaining - 1n)) / 99n + 1n;
+    expect(gross - gross / 100n).gte(remaining);
+    if (gross > 0n) expect((gross - 1n) - (gross - 1n) / 100n).lt(remaining);
+    expect(gross - gross / 100n).eq(remaining);
     const feed = await ethers.getContractAt(["function decimals() view returns(uint8)", "function latestRoundData() view returns(uint80,int256,uint256,uint256,uint80)"], BSC.feed);
     const [, answer] = await feed.latestRoundData();
     const decimals = BigInt(await feed.decimals());
@@ -160,7 +163,7 @@ describe("BSCMainnetFork — real BSC dependencies, deployment gas and end-to-en
     const devBefore = await ethers.provider.getBalance(deployer.address);
     await (await controller.connect(trader).buy(0, { value: gross })).wait();
     const devAfter = await ethers.provider.getBalance(deployer.address);
-    expect(devAfter - devBefore).eq(expectedDeveloperBnb + developerCurveFee);
+    expect(devAfter - devBefore).eq(expectedDeveloperBnb + pendingDeveloperCurveFees + developerCurveFee);
     expect(await controller.graduated()).eq(true);
     expect(await token.postMigrationEnabled()).eq(true);
     const venues = [
