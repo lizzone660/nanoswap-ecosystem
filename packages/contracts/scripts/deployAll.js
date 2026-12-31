@@ -35,6 +35,7 @@ async function main(){
  await (await nano.setDeveloperWallet(admin)).wait();
  const developerAllocation=await nano.DEVELOPER_ALLOCATION();
  if(deployer.address.toLowerCase()!==admin.toLowerCase())await (await nano.transfer(admin,developerAllocation)).wait();
+ if(deployer.address.toLowerCase()!==admin.toLowerCase())await (await nano.setProtocolContract(deployer.address,false)).wait();
  if((await nano.balanceOf(admin))<developerAllocation)throw new Error("Admin developer allocation transfer mismatch");
  const factory=await deploy("NanoDexFactory",await treasury.getAddress());
  await (await treasury.setFeeSourceFactory(factory.target,true)).wait();
