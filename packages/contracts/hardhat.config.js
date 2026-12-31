@@ -1,6 +1,8 @@
 require("@nomicfoundation/hardhat-toolbox");
 // Explicitly register Chai matchers for revert and BigInt assertions in every Hardhat test process.
 require("@nomicfoundation/hardhat-chai-matchers");
+// Explicitly register Chai matchers for revert and BigInt assertions in every Hardhat test process.
+require("@nomicfoundation/hardhat-chai-matchers");
 require("dotenv").config();
 const key=process.env.PRIVATE_KEY||"";
 const accounts=[key,process.env.PRIVATE_KEY_2].filter(Boolean);
