@@ -78,7 +78,11 @@ async function main(){
  if((await creatorSuite.nanoMMVault()).toLowerCase()!==mmVault.target.toLowerCase()||!(await mmVault.licenseManagers(creatorSuite.target)))throw new Error("CreatorSuite/NanoMMVault license wiring mismatch");
  const keeperAddress=currentChainId===31337n?deployer.address:(env.NANO_KEEPER_ADDRESS?ethers.getAddress(env.NANO_KEEPER_ADDRESS):deployer.address);
  const keeperGasReserveAddress=env.NANO_KEEPER_GAS_RESERVE_ADDRESS?ethers.getAddress(env.NANO_KEEPER_GAS_RESERVE_ADDRESS):keeperAddress;
- await (await mmVault.setKeeper(keeperAddress,true)).wait();
+ // Replace constructor-granted deployer keeper privileges with the configured operational keeper.
+ for(const keeperManaged of [mmVault,botRouter,smartOrders,arena]){
+  if(deployer.address.toLowerCase()!==keeperAddress.toLowerCase())await (await keeperManaged.setKeeper(deployer.address,false)).wait();
+  await (await keeperManaged.setKeeper(keeperAddress,true)).wait();
+ }
  if(env.NANO_KEEPER_SIGNER_ADDRESS)await (await mmVault.setKeeperSigner(ethers.getAddress(env.NANO_KEEPER_SIGNER_ADDRESS))).wait();
  if(!(await mmVault.keepers(keeperAddress)))throw new Error("Configured NanoMMVault keeper was not authorized");console.log("NanoMMVault authorized keeper:",keeperAddress);
  const stableDecimals=Number(await (await ethers.getContractAt(["function decimals() view returns(uint8)"],usdt)).decimals());
@@ -115,6 +119,12 @@ async function main(){
  await (await factory.setPairFeeExempt(pairs.nanoUsdt,mmVault.target,true)).wait();
  await (await nano.setTradingLaunched()).wait();
  const cex=(env.NANO_CEX_HOT_WALLETS||"").split(",").map(x=>x.trim()).filter(Boolean).map(x=>ethers.getAddress(x));if(cex.length)await (await nano.setTaxExemptBatch(cex,true)).wait();
+ // Transfer every Ownable control plane to the configured admin wallet only after deployment wiring is complete.
+ const ownerManaged=[treasury,nano,aggregator,launchpad,migration,botRouter,creatorSuite,lens,smartOrders,arena,rebateHub,mmVault,defiV2,socialFiV2,commerceB2BV2,v3Pool,v3Derivatives,v3Yield];
+ for(const contract of ownerManaged)await (await contract.transferOwnership(admin)).wait();
+ await (await factory.transferOwnership(admin)).wait();
+ for(const contract of ownerManaged)if((await contract.owner()).toLowerCase()!==admin.toLowerCase())throw new Error("Admin ownership handoff mismatch: "+await contract.getAddress());
+ if((await factory.owner()).toLowerCase()!==admin.toLowerCase())throw new Error("NanoDexFactory admin ownership handoff mismatch");
  const out={chainId:(await ethers.provider.getNetwork()).chainId.toString(),deployer:deployer.address,treasury:treasury.target,nano:nano.target,factory:factory.target,nanoRouter:nanoRouter.target,routers:{nano:nanoRouter.target,pancakeswap:pancake,biswap},launchpad:launchpad.target,migrationController:migration.target,marketReserveVault,tokenLiquidityExecutor:liquidityExecutor.target,tokenDeployer:tokenDeployer.target,aggregator:aggregator.target,v2:{defiVaults:await defiV2.getAddress(),socialFi:await socialFiV2.getAddress(),commerceB2B:await commerceB2BV2.getAddress(),stablecoinDecimals:stableDecimals},ecosystem:{botRouter:botRouter.target,creatorSuite:creatorSuite.target,lens:lens.target,smartOrders:smartOrders.target,arenaStaking:arena.target,rebateAndAsiaHub:rebateHub.target,mmVault:mmVault.target},v3:{singletonPool:v3Pool.target,derivativesAndIntents:v3Derivatives.target,yieldAndSocialEngine:v3Yield.target,yieldAdapter:v3Adapter.target,poolIds:Object.fromEntries(Object.entries(v3Pools).map(([k,v])=>[k,v.toString()]))},adapters:{nano:nanoAdapter.target,pancakeswap:pancakeAdapter.target,biswap:biswapAdapter.target},pairs,external:{wbnb,usdt,usdc,priceFeed:feed,adminProfitWallet:admin,keeperGasReserve:keeperGasReserveAddress,keeperSigner:env.NANO_KEEPER_SIGNER_ADDRESS?ethers.getAddress(env.NANO_KEEPER_SIGNER_ADDRESS):deployer.address,keeperAddress},localMocks:local,deploymentInventory};
  // Verify code and critical treasury/launchpad/vault/migration wiring before exporting any manifest.
  for(const item of deploymentInventory){const code=await ethers.provider.getCode(item.address);if(code==="0x")throw new Error("Missing runtime bytecode for "+item.name+" at "+item.address);}
