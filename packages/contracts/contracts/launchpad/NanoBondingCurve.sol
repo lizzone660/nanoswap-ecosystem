@@ -39,7 +39,6 @@ contract NanoCurveToken is ERC20 {
   require(msg.sender==burnReserve&&burnReserve!=address(0)&&amount>0,"BURN_ONLY");
   _burn(burnReserve,amount);
  }
- }
  function registerDexPair(address pair,address wbnb) external {
   require(msg.sender==curve,"CURVE_ONLY");
   require(pair!=address(0)&&pair.code.length>0&&wbnb!=address(0)&&!isDexPair[pair]&&activeDexPairCount<3,"PAIR_ARGS");
