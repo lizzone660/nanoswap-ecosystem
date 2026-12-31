@@ -142,6 +142,7 @@ contract NanoBondingCurve is Ownable,ReentrancyGuard {
   if(promotionalLaunch&&receiver!=launchCreator&&block.number<ignitionBlock+IGNITION_WINDOW_BLOCKS){uint256 nextBought=ignitionBought[receiver]+received;require(nextBought<=ignitionWalletBuyCap,"IGNITION_MAX_BUY");ignitionBought[receiver]=nextBought;}
   lastBuyBlock[receiver]=block.number;emit Bought(receiver,msg.value,received,fee);
   if(reserveWei>=TARGET_RESERVE)_graduate();
+ }
  function _advanceBurnHighWater() private {
   if(reserveWei>reserveHighWaterWei)reserveHighWaterWei=reserveWei;
   uint256 milestone=reserveHighWaterWei/BURN_MILESTONE_WEI;
