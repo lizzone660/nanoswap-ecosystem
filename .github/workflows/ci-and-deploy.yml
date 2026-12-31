@@ -52,6 +52,11 @@ jobs:
           python3 -m py_compile ../bots/cex_and_asia_arbitrage_bridge.py ../bots/social_launch_bot.py ../bots/generate_keeper_wallets.py ../bots/nano_internal_mm_bot.py
           python3 -m unittest discover ../bots -p 'test_*.py'
       - run: pnpm exec hardhat compile
+      - name: Verify website and admin ABI selectors against compiled contracts
+        env:
+          NANOSWAP_WEBSITE_DIR: ${{ github.workspace }}/NanoSwap-website-
+          NANOSWAP_ADMIN_DASHBOARD_DIR: ${{ github.workspace }}/NanoSwap-admin-dashboard
+        run: node scripts/verifyFrontendIntegration.js --abi-only
       - name: Run adversarial oracle, access-control, reserve-isolation and reentrancy tests
         run: pnpm exec hardhat test test/NanoSecurityAdversarial.test.js
       - name: Run BSC Mainnet fork deployment, gas, external-router and frontend integration verification
@@ -176,6 +181,8 @@ jobs:
       - run: pnpm exec hardhat compile
       - name: Run NanoHeavyStressSmoke integration suite
         run: pnpm exec hardhat test test/NanoHeavyStressSmoke.test.js
+      - name: Run NanoBotAndCurveE2ESimulation (150 keepers, 24h)
+        run: pnpm exec hardhat test test/NanoBotAndCurveE2ESimulation.test.js
       - name: Run complete local 24-hour deployment and bot simulation
         shell: bash
         run: |
