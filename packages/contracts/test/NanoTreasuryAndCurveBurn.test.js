@@ -29,6 +29,7 @@ describe("NanoCreatorSuite mandatory splitter and monotonic curve burn reserve",
     await splitter.configureBuckets(buckets[0].address, buckets[1].address, buckets[2].address, buckets[3].address);
     const launchpad = await deploy("NanoLaunchpad", await splitter.getAddress(), await feed.getAddress(), [ZERO, ZERO, ZERO]);
     const suite = await deploy("NanoCreatorSuite", await launchpad.getAddress(), await splitter.getAddress());
+    await launchpad.setCreatorSuite(await suite.getAddress());
     return { wbnb, feed, splitter, launchpad, suite, router };
   }
 
