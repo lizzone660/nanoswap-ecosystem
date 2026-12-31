@@ -714,7 +714,8 @@ async function main() {
   console.log("Ecosystem $250-threshold four-way sweeps:", sweepEvents.length, "events;", ethers.formatEther(sweepTotal), "WBNB total");
   console.log("Sweep allocations WBNB [MMVault, liquidity/buyback, Asia rebate, keeper gas]:", ...sweepAllocations.map((x) => ethers.formatEther(x)));
   console.log("NanoMMVault allocation:", ethers.formatEther(mmDelta), "WBNB");
-  console.log("NanoMMVault isolated bot reserve total:", ethers.formatEther(await mmVault.totalAllocatedWbnb()), "WBNB; token buckets:", botMetrics.length);
+  const isolatedBotReserveTotal = botMetrics.reduce((sum, item) => sum + item.wbnbReserve, 0n);
+  console.log("NanoMMVault isolated bot reserve total:", ethers.formatEther(isolatedBotReserveTotal), "WBNB; token buckets:", botMetrics.length);
   console.log("NanoMMVault realized bot P/L total:", ethers.formatEther(botMetrics.reduce((sum, item) => sum + item.pnl, 0n)), "WBNB");
   console.log("Admin WBNB balance delta:", ethers.formatEther(adminDelta));
   console.log("Treasury WBNB balance delta:", ethers.formatEther(treasuryDelta));
