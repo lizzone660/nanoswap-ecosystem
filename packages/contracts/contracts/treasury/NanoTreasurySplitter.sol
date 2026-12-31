@@ -123,6 +123,18 @@ contract NanoTreasurySplitter is Ownable, ReentrancyGuard {
         emit FeeAssetProcessed(asset,amount,received,msg.sender);
     }
 
+    // Collect a user-approved external BEP-20 fee, swap it to WBNB, and credit the same ledgers.
+    function collectExternalERC20Fee(address asset,address payer,uint256 amount,uint256 minWbnb) external nonReentrant returns (uint256 received) {
+        require(asset != address(0) && asset != wbnb && asset.code.length > 0 && payer != address(0) && amount > 0 && minWbnb > 0,"EXTERNAL_FEE");
+        IERC20(asset).safeTransferFrom(payer,address(this),amount);
+        uint256 beforeWbnb = IERC20(wbnb).balanceOf(address(this));
+        _swapIntoWbnb(asset,amount);
+        received = IERC20(wbnb).balanceOf(address(this))-beforeWbnb;
+        require(received >= minWbnb,"FEE_VALUE");
+        _creditWbnb(msg.sender,asset,amount,received);
+        emit FeeAssetProcessed(asset,amount,received,msg.sender);
+    }
+
     function notifyFee(address asset,uint256 amount) external nonReentrant {
         require(msg.sender.code.length > 0 && amount > 0,"FEE");
         require(asset == wbnb && IERC20(wbnb).balanceOf(address(this)) >= amount,"WBNB_ONLY");
