@@ -58,7 +58,7 @@ contract NanoCurveToken is ERC20 {
   taxExempt[account]=yes;emit ExemptionSet(account,yes);
  }
  function setWalletExempt(address account,bool yes) external {
-  require(msg.sender==creator&&account!=address(0),"CREATOR_OR_ACCOUNT");
+  require(msg.sender==creator&&account!=address(0)&&account!=creator&&verifiedInfrastructureExempt[account]&&!isDexPair[account],"INFRA_ONLY");
   walletExempt[account]=yes;emit ExemptionSet(account,yes);
  }
  function _routeTax(address from,address to,address pair,uint256 protocolTax,uint256 creatorTax) private {
