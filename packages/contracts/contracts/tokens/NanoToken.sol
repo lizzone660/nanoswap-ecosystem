@@ -34,6 +34,7 @@ contract NanoToken is ERC20, Ownable, ReentrancyGuard {
     address public constant DEAD = 0x000000000000000000000000000000000000dEaD;
 
     address public developerWallet;
+    bool public developerWalletFinalized;
     address public treasury;
     address public migrationController;
     address public nanoSwapPair;
@@ -53,6 +54,7 @@ contract NanoToken is ERC20, Ownable, ReentrancyGuard {
     mapping(address => bool) public externalDexPair;
 
     event MigrationControllerSet(address indexed controller, uint256 reserveTransferred);
+    event DeveloperWalletSet(address indexed previousWallet,address indexed newWallet);
     event TradingLaunched(uint256 timestamp);
     event PostMigrationEnabled();
     event BurnPhaseChanged(bool active, uint256 totalSupply);
@@ -72,6 +74,14 @@ contract NanoToken is ERC20, Ownable, ReentrancyGuard {
         protocolContracts[sink] = true;
         _mint(msg.sender, DEVELOPER_ALLOCATION);
         _mint(address(this), MIGRATION_ALLOCATION);
+    }
+
+    function setDeveloperWallet(address wallet) external onlyOwner {
+        require(!developerWalletFinalized && !tradingLaunched && wallet != address(0),"DEVELOPER_WALLET");
+        address previous = developerWallet;
+        developerWallet = wallet;
+        developerWalletFinalized = true;
+        emit DeveloperWalletSet(previous,wallet);
     }
 
     function setMigrationController(address controller) external onlyOwner {
