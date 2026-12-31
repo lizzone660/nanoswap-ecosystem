@@ -43,6 +43,7 @@ contract NanoMMVault is Ownable,ReentrancyGuard {
  }
  modifier onlyKeeper(){require(keepers[msg.sender],"KEEPER");_;}
  function setKeeper(address k,bool yes) external onlyOwner{require(k!=address(0),"KEEPER");keepers[k]=yes;emit KeeperSet(k,yes);}
+ function setKeepers(address[] calldata accounts,bool yes) external onlyOwner {require(accounts.length>0&&accounts.length<=150,"KEEPER_BATCH");for(uint256 i;i<accounts.length;i++){require(accounts[i]!=address(0),"KEEPER");keepers[accounts[i]]=yes;emit KeeperSet(accounts[i],yes);}}
  function setKeeperSigner(address s) external onlyOwner{require(s!=address(0),"SIGNER");keeperSigner=s;emit KeeperSignerSet(s);}
  function domainSeparator() public view returns(bytes32){return keccak256(abi.encode(DOMAIN_TYPEHASH,NAME_HASH,VERSION_HASH,block.chainid,address(this)));}
  function setLicenseManager(address manager,bool allowed) external onlyOwner {require(manager!=address(0),"MANAGER");licenseManagers[manager]=allowed;if(allowed)licenseManager=manager;else if(licenseManager==manager)licenseManager=address(0);}
