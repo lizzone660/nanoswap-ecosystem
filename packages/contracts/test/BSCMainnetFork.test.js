@@ -202,30 +202,39 @@ describe("BSCMainnetFork — real BSC dependencies, deployment gas and end-to-en
     expect(await treasury.pendingFeeAmounts(tokenAddress)).eq(0n);
     expect(await treasury.devAccruedWbnb()).gt(devFeesBeforeQueueProcess);
 
-    const ownerWbnb = wbnb.connect(deployer);
-    const fund = E("8");
-    await (await ownerWbnb.deposit({ value: fund })).wait();
-    await (await ownerWbnb.transfer(await vault.getAddress(), fund)).wait();
-    const tokenReserve = E("0.1");
-    const otherReserve = E("0.1");
-    await (await vault.allocateTokenReserve(tokenAddress, tokenReserve)).wait();
-    await (await vault.allocateTokenReserve(BSC.usdt, otherReserve)).wait();
-    const otherBefore = await vault.tokenWbnbReserves(BSC.usdt);
+    // License a trader for two external token CAs, then fund isolated (user, token) ledgers.
+    const suite = await ethers.getContractAt("NanoCreatorSuite", out.ecosystem.creatorSuite);
+    const licenseFee = await suite.feeInWei(2500n * 10n ** 8n);
+    const licenseReceipt = await (await suite.connect(trader).purchaseBotSourceLicense({ value: licenseFee })).wait();
+    expect(licenseReceipt.status).eq(1);
+    await (await suite.connect(trader).registerBotStrategy(tokenAddress)).wait();
+    await (await suite.connect(trader).registerBotStrategy(BSC.usdt)).wait();
+    await (await vault.connect(trader).configureStrategy(tokenAddress, true)).wait();
+    await (await vault.connect(trader).configureStrategy(BSC.usdt, true)).wait();
 
-    // Create a real price dislocation with swaps: sell NANO into Pancake (cheaper NANO),
-    // then buy NANO on Biswap (more expensive NANO). addLiquidity would preserve pool price.
-    const ownerToken = token.connect(deployer);
-    const pancakeSell = E("50000000");
-    await (await ownerToken.approve(BSC.pancake, pancakeSell)).wait();
-    await (await pancake.connect(deployer).swapExactTokensForTokensSupportingFeeOnTransferTokens(pancakeSell, 0, [tokenAddress, BSC.wbnb], deployer.address, (await ethers.provider.getBlock("latest")).timestamp + 300)).wait();
-    const biswapBuy = E("5");
-    await (await ownerWbnb.deposit({ value: biswapBuy })).wait();
-    await (await ownerWbnb.approve(BSC.biswap, biswapBuy)).wait();
-    await (await biswap.connect(deployer).swapExactTokensForTokensSupportingFeeOnTransferTokens(biswapBuy, 0, [BSC.wbnb, tokenAddress], deployer.address, (await ethers.provider.getBlock("latest")).timestamp + 300)).wait();
-    await (await vault.executeTokenHeartbeatOrArbitrage(tokenAddress, BSC.pancake, BSC.biswap, E("0.05"), E("0.0001"))).wait();
-    expect(await vault.tokenWbnbReserves(BSC.usdt)).eq(otherBefore);
-    expect(await vault.tokenWbnbReserves(tokenAddress)).gte(tokenReserve + E("0.0001"));
-    expect(await vault.tokenAssetReserves(tokenAddress)).eq(0n);
-    console.log("BSC_FORK_MMVAULT_ISOLATION NANO=" + (await vault.tokenWbnbReserves(tokenAddress)) + " USDT=" + (await vault.tokenWbnbReserves(BSC.usdt)));
+    const perStrategyFunding = E("0.1");
+    await (await wbnb.connect(trader).deposit({ value: perStrategyFunding * 2n })).wait();
+    await (await wbnb.connect(trader).approve(await vault.getAddress(), perStrategyFunding * 2n)).wait();
+    await (await vault.connect(trader).depositStrategy(tokenAddress, perStrategyFunding, 0)).wait();
+    await (await vault.connect(trader).depositStrategy(BSC.usdt, perStrategyFunding, 0)).wait();
+    const otherBefore = await vault.strategies(trader.address, BSC.usdt);
+    expect(otherBefore.wbnbBalance).eq(perStrategyFunding);
+
+    await (await vault.executeStrategyTrade(trader.address, tokenAddress, BSC.pancake, true, E("0.05"), 0)).wait();
+    const bought = await vault.strategies(trader.address, tokenAddress);
+    expect(bought.tokenInventory).gt(0n);
+    const sellAmount = bought.tokenInventory / 2n;
+    await (await vault.executeStrategyTrade(trader.address, tokenAddress, BSC.biswap, false, sellAmount, 0)).wait();
+    const afterTrade = await vault.strategies(trader.address, tokenAddress);
+    const otherAfterTrade = await vault.strategies(trader.address, BSC.usdt);
+    expect(afterTrade.wbnbBalance).gt(perStrategyFunding - E("0.05"));
+    expect(afterTrade.tokenInventory).lt(bought.tokenInventory);
+    expect(otherAfterTrade.wbnbBalance).eq(perStrategyFunding);
+    expect((await vault.strategies(deployer.address, tokenAddress)).wbnbBalance).eq(0n);
+
+    await (await vault.connect(trader).withdrawStrategy(BSC.usdt, perStrategyFunding, 0)).wait();
+    expect((await vault.strategies(trader.address, BSC.usdt)).wbnbBalance).eq(0n);
+    expect((await vault.strategies(trader.address, tokenAddress)).tokenInventory).gt(0n);
+    console.log("BSC_FORK_MMVAULT_ISOLATION NANO_WBNB=" + afterTrade.wbnbBalance + " NANO_inventory=" + afterTrade.tokenInventory + " USDT_strategy_wbnb=" + otherAfterTrade.wbnbBalance);
   });
 });
