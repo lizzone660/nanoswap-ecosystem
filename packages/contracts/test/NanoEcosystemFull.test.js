@@ -61,9 +61,11 @@ it("charges early unstaking and mints the USD-priced ERC721 VIP pass",async func
   await smart.connect(alice).createTrailingStop(await nano.getAddress(),E("10"),E("1"),expiry,path);
   await smart.connect(alice).cancelTrailingStop(1);expect(await nano.balanceOf(alice.address)).eq(E("10"));
  });
- it("exempts the MM vault from NanoSwap pair fees while retaining ordinary trader fees",async function(){
-  await factory.createPair(await nano.getAddress(),await wbnb.getAddress());const pair=await factory.getPair(await nano.getAddress(),await wbnb.getAddress());await factory.setPairFeeExempt(pair,await mm.getAddress(),true);await nano.approve(await router.getAddress(),E("1000000"));await wbnb.deposit({value:E("1000")});await wbnb.approve(await router.getAddress(),E("1000"));await router.addLiquidity(await nano.getAddress(),await wbnb.getAddress(),E("1000000"),E("1000"),owner.address);await wbnb.deposit({value:E("1")});await wbnb.transfer(await mm.getAddress(),E("1"));const deadline=(await ethers.provider.getBlock("latest")).timestamp+120;const out=await mm.rebalanceSwap.staticCall(await router.getAddress(),await wbnb.getAddress(),await nano.getAddress(),E("1"),1,deadline);await mm.rebalanceSwap(await router.getAddress(),await wbnb.getAddress(),await nano.getAddress(),E("1"),1,deadline);
-  const p=await ethers.getContractAt("NanoDexPair",pair);expect(await p.feeExempt(await mm.getAddress())).eq(true);expect(await p.feeExempt(alice.address)).eq(false);expect(out).to.be.gt(0);
+ it("removes shared MM reserve accounting in favor of isolated customer strategies",async function(){
+  expect(mm.rebalanceSwap).eq(undefined);
+  expect(mm.executeTokenHeartbeatOrArbitrage).eq(undefined);
+  expect(mm.tokenWbnbReserves).eq(undefined);
+  expect(mm.tokenAssetReserves).eq(undefined);
  });
  it("executes a profitable three-hop triangular arbitrage through NanoBotRouter",async function(){
   const a=await deploy("MockERC20","A","A",18),b=await deploy("MockERC20","B","B",18),c=await deploy("MockERC20","C","C",18);
