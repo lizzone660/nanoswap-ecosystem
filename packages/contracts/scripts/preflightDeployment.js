@@ -1,0 +1,33 @@
+"use strict";
+const { getAddress } = require("ethers");
+
+async function main() {
+  const env = process.env;
+  const target = env.DEPLOY_TARGET;
+  const expectedChainId = target === "bscMainnet" ? 56 : target === "bscTestnet" ? 97 : 0;
+  if (!expectedChainId) throw new Error("DEPLOY_TARGET must be bscMainnet or bscTestnet");
+  if (!/^0x[0-9a-fA-F]{64}$/.test(env.DEPLOYER_PRIVATE_KEY || "")) throw new Error("DEPLOYER_PRIVATE_KEY is missing or malformed");
+  if (!env.ADMIN_PROFIT_WALLET) throw new Error("ADMIN_PROFIT_WALLET is required");
+  const admin = getAddress(env.ADMIN_PROFIT_WALLET);
+  const keepers = (env.NANO_KEEPER_ADDRESSES || "").split(",").map(x => x.trim()).filter(Boolean).map(getAddress);
+  if (target === "bscMainnet" && keepers.length !== 150) throw new Error("BSC Mainnet requires exactly 150 keeper addresses");
+  if (new Set(keepers.map(x => x.toLowerCase())).size !== keepers.length) throw new Error("Keeper address list contains duplicates");
+  const primaryKeeper = env.NANO_KEEPER_ADDRESS ? getAddress(env.NANO_KEEPER_ADDRESS) : keepers[0] || admin;
+  if (keepers.length && !keepers.some(x => x.toLowerCase() === primaryKeeper.toLowerCase())) throw new Error("NANO_KEEPER_ADDRESS must be included in NANO_KEEPER_ADDRESSES");
+  if (env.NANO_KEEPER_SIGNER_ADDRESS) getAddress(env.NANO_KEEPER_SIGNER_ADDRESS);
+  if (target === "bscTestnet") {
+    for (const key of ["NANO_WBNB_ADDRESS", "NANO_USDT_ADDRESS", "NANO_USDC_ADDRESS", "NANO_PANCAKE_ROUTER", "NANO_BISWAP_ROUTER", "NANO_BNB_USD_FEED"]) {
+      if (!env[key]) throw new Error("BSC Testnet requires " + key);
+      getAddress(env[key]);
+    }
+  }
+  const rpc = target === "bscMainnet"
+    ? env.BSC_MAINNET_RPC_URL || "https://bsc-dataseed.binance.org"
+    : env.BSC_TESTNET_RPC_URL || "https://data-seed-prebsc-1-s1.binance.org:8545";
+  const response = await fetch(rpc, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", method: "eth_chainId", params: [], id: 1 }) });
+  if (!response.ok) throw new Error("RPC preflight returned HTTP " + response.status);
+  const payload = await response.json();
+  if (!payload.result || Number(BigInt(payload.result)) !== expectedChainId) throw new Error("RPC chain ID mismatch; expected " + expectedChainId + ", received " + payload.result);
+  console.log("DEPLOYMENT_PREFLIGHT_OK", JSON.stringify({ target, chainId: expectedChainId, admin, keeperCount: keepers.length, primaryKeeper, keeperSigner: env.NANO_KEEPER_SIGNER_ADDRESS ? getAddress(env.NANO_KEEPER_SIGNER_ADDRESS) : admin, transactionBroadcast: false }));
+}
+main().catch(error => { console.error("DEPLOYMENT_PREFLIGHT_FAILED", error.message); process.exitCode = 1; });
