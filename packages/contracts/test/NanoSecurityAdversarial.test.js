@@ -66,6 +66,7 @@ describe("NanoSwap adversarial security regressions", function () {
     const treasury = await deploy("NanoTreasurySplitter", owner.address, await placeholderNano.getAddress(), await usdt.getAddress());
     const token = await deploy("NanoToken", await treasury.getAddress(), E("100000000000"));
     const factory = await deploy("NanoDexFactory", await treasury.getAddress());
+    await treasury.setFeeSourceFactory(await factory.getAddress(), true);
     const router = await deploy("NanoDexRouter", await factory.getAddress(), await wbnb.getAddress());
     await treasury.configureSettlement(await wbnb.getAddress(), await router.getAddress(), await feed.getAddress(), 100, 86400);
     await wbnb.deposit({ value: E("10") });
@@ -87,6 +88,23 @@ describe("NanoSwap adversarial security regressions", function () {
     expect(await treasury.devAccruedWbnb()).gt(devBefore);
   });
 
+
+  it("rejects fee-credit calls from arbitrary contracts even when the treasury holds WBNB", async function () {
+    const [owner] = await ethers.getSigners();
+    const nano = await deploy("MockERC20", "Nano", "NANO", 18);
+    const usdt = await deploy("MockERC20", "Tether", "USDT", 18);
+    const wbnb = await deploy("MockWBNB");
+    const router = await deploy("MockV2Router");
+    const feed = await deploy("AdversarialChainlinkFeed", 8, 200000000000n);
+    const treasury = await deploy("NanoTreasurySplitter", owner.address, await nano.getAddress(), await usdt.getAddress());
+    await treasury.configureSettlement(await wbnb.getAddress(), await router.getAddress(), await feed.getAddress(), 100, 86400);
+    const attacker = await deploy("MockFeeNotifier");
+    await wbnb.deposit({ value: E("1") });
+    await wbnb.transfer(await treasury.getAddress(), E("1"));
+    await expect(attacker.notify(await treasury.getAddress(), await wbnb.getAddress(), E("1"))).revertedWith("FEE_SOURCE");
+    expect(await treasury.devAccruedWbnb()).eq(0n);
+  });
+
   it("binds the gasless relayer fee to the user's signature", async function () {
     const [owner, user, relayer] = await ethers.getSigners();
     const placeholderNano = await deploy("MockERC20", "Placeholder", "PH", 18);
@@ -97,6 +115,7 @@ describe("NanoSwap adversarial security regressions", function () {
     const treasury = await deploy("NanoTreasurySplitter", owner.address, await placeholderNano.getAddress(), await usdt.getAddress());
     await treasury.configureSettlement(await wbnb.getAddress(), await router.getAddress(), await feed.getAddress(), 100, 86400);
     const engine = await deploy("NanoV3YieldAndSocialEngine", await wbnb.getAddress(), await usdt.getAddress(), await treasury.getAddress(), "0x000000000000000000000000000000000000dEaD");
+    await treasury.setFeeSource(await engine.getAddress(), true);
     const target = await deploy("MockERC20", "Target", "TGT", 18);
     await engine.setRelayer(relayer.address, true);
     await wbnb.connect(user).deposit({ value: E("1") });
@@ -128,6 +147,7 @@ describe("NanoSwap adversarial security regressions", function () {
     const treasury = await deploy("NanoTreasurySplitter", owner.address, await placeholderNano.getAddress(), await usdt.getAddress());
     await treasury.configureSettlement(await wbnb.getAddress(), await router.getAddress(), await feed.getAddress(), 100, 86400);
     const pool = await deploy("NanoV3SingletonPool", await wbnb.getAddress(), await treasury.getAddress());
+    await treasury.setFeeSource(await pool.getAddress(), true);
     const poolId = await pool.createPool.staticCall(await token.getAddress(), 250);
     await pool.createPool(await token.getAddress(), 250);
     await wbnb.deposit({ value: E("100") });
