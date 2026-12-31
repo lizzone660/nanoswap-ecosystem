@@ -269,26 +269,26 @@ it("caps swapback at 0.25% of pool reserve and rejects invalid pairs, over-impac
   });
 
   describe("E. Promo launchpad #1â#201 boundary and creator suite", function () {
-    it("enforces free promo economics through index 5,999 and paid economics from index 6,000", async function () {
+    it("enforces free promo economics through index 500 and paid economics from index 501", async function () {
       const feed = await deploy("MockPriceFeed", 8, 200000000000n);
       const sink = await deploy("MockFeeSink");
       const launch = await deploy("NanoLaunchpad", await sink.getAddress(), await feed.getAddress(), [owner.address, alice.address, bob.address]);
   const curveTokenDeployer0 = await deploy("NanoCurveTokenDeployer");
   await launch.setTokenDeployer(await curveTokenDeployer0.getAddress());
-      expect(await launch.PROMO_COUNT()).eq(5999n);
+      expect(await launch.PROMO_COUNT()).eq(500n);
       expect(await launch.FREE_PER_WALLET()).eq(2n);
       expect(await launch.curveFeeBpsForIndex(1)).eq(0n);
-      expect(await launch.curveFeeBpsForIndex(5999)).eq(0n);
-      expect(await launch.curveFeeBpsForIndex(6000)).eq(25n);
+      expect(await launch.curveFeeBpsForIndex(500)).eq(0n);
+      expect(await launch.curveFeeBpsForIndex(501)).eq(25n);
       expect(await launch.curveFeeBpsForIndex(5999)).eq(0n);
       expect(await launch.migrationFeeUsdE8ForIndex(50)).eq(5000000000n);
       expect(await launch.migrationFeeUsdE8ForIndex(51)).eq(5000000000n);
       const minBuy = await launch.minimumDevBuyWei();
       const promoMinBuy = await launch.minimumPromoDevBuyWei();
-      expect(minBuy).eq(E("0.005"));
-      expect(promoMinBuy).eq(E("0.005"));
-      await expect(launch.connect(alice).createToken("Underpaid", "LOW", E("1000000000"), 0, 0, 0, { value: promoMinBuy - 1n })).revertedWith("PROMO_DEV_BUY");
-      await launch.connect(alice).createToken("Promo One", "P1", E("1000000000"), 0, 0, 0, { value: promoMinBuy });
+      expect(minBuy).eq(E("0.0005"));
+      expect(promoMinBuy).eq(0n);
+      await expect(launch.connect(alice).createToken("Invalid Deposit", "LOW", E("1000000000"), 0, 0, 0, { value: 1n })).revertedWith("PROMO_NO_INITIAL_BUY");
+      await launch.connect(alice).createToken("Promo One", "P1", E("1000000000"), 0, 0, 0, { value: 0n });
       await launch.connect(alice).createToken("Promo Two", "P2", E("1000000000"), 0, 0, 0, { value: promoMinBuy });
       await expect(launch.connect(alice).createToken("Promo Three", "P3", E("1000000"), 0, 0, 0, { value: promoMinBuy })).revertedWith("FREE_LIMIT");
       expect(await launch.totalCreated()).eq(2n);
@@ -315,7 +315,7 @@ it("caps swapback at 0.25% of pool reserve and rejects invalid pairs, over-impac
       const suite = await deploy("NanoCreatorSuite", await launch.getAddress(), await splitter.getAddress());
       const fee = await suite.feeInWei(200000000n);
       const devBuy = await launch.minimumPromoDevBuyWei();
-      expect(devBuy).eq(E("0.005"));
+      expect(devBuy).eq(0n);
       const tx = await suite.connect(alice).launchBundledToken("Bundle", "BND", E("1000000000"), 0, 0, 200, [bob.address], [E("0.001")], 1, { value: fee + devBuy + E("0.001") });
       const receipt = await tx.wait();
       const event = receipt.logs.map(l => { try { return suite.interface.parseLog(l); } catch { return null; } }).find(x => x && x.name === "TokenBundled");
