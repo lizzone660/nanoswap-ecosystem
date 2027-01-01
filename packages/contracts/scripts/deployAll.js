@@ -92,12 +92,14 @@ async function main(){
  await (await mmVault.setLicenseManager(creatorSuite.target,true)).wait();
  if((await creatorSuite.nanoMMVault()).toLowerCase()!==mmVault.target.toLowerCase()||!(await mmVault.licenseManagers(creatorSuite.target)))throw new Error("CreatorSuite/NanoMMVault license wiring mismatch");
  const keeperAddresses=(env.NANO_KEEPER_ADDRESSES||"").split(",").map(x=>x.trim()).filter(Boolean).map(x=>ethers.getAddress(x));
- if(keeperAddresses.length===0)keeperAddresses.push(admin);
+ if(keeperAddresses.length===0)keeperAddresses.push(deployer.address);
+ if(keeperAddresses.some(x=>x.toLowerCase()===admin.toLowerCase()))throw new Error("ADMIN_PROFIT_WALLET must not be included in NANO_KEEPER_ADDRESSES");
  if(currentChainId===56n&&keeperAddresses.length!==150)throw new Error("NANO_KEEPER_ADDRESSES must contain exactly 150 unique public addresses on BSC mainnet");
  if(new Set(keeperAddresses.map(x=>x.toLowerCase())).size!==keeperAddresses.length)throw new Error("NANO_KEEPER_ADDRESSES contains duplicates");
  const keeperAddress=env.NANO_KEEPER_ADDRESS?ethers.getAddress(env.NANO_KEEPER_ADDRESS):keeperAddresses[0];
  if(!keeperAddresses.some(x=>x.toLowerCase()===keeperAddress.toLowerCase()))throw new Error("NANO_KEEPER_ADDRESS must be included in NANO_KEEPER_ADDRESSES");
- const keeperGasReserveAddress=env.NANO_KEEPER_GAS_RESERVE_ADDRESS?ethers.getAddress(env.NANO_KEEPER_GAS_RESERVE_ADDRESS):keeperAddress;
+ const keeperGasReserveAddress=env.NANO_KEEPER_GAS_RESERVE_ADDRESS?ethers.getAddress(env.NANO_KEEPER_GAS_RESERVE_ADDRESS):deployer.address;
+ if(keeperGasReserveAddress.toLowerCase()===admin.toLowerCase())throw new Error("NANO_KEEPER_GAS_RESERVE_ADDRESS must be separate from ADMIN_PROFIT_WALLET");
  // Register the full 150-address rotation pool in NanoMMVault; other keeper surfaces use the primary keeper.
  await (await mmVault.setKeepers(keeperAddresses,true)).wait();
  for(const keeperManaged of [botRouter,smartOrders,arena]){
@@ -105,7 +107,8 @@ async function main(){
   await (await keeperManaged.setKeeper(keeperAddress,true)).wait();
  }
  if(!keeperAddresses.some(x=>x.toLowerCase()===deployer.address.toLowerCase()))await (await mmVault.setKeeper(deployer.address,false)).wait();
- const keeperSignerAddress=env.NANO_KEEPER_SIGNER_ADDRESS?ethers.getAddress(env.NANO_KEEPER_SIGNER_ADDRESS):admin;
+ const keeperSignerAddress=env.NANO_KEEPER_SIGNER_ADDRESS?ethers.getAddress(env.NANO_KEEPER_SIGNER_ADDRESS):deployer.address;
+ if(keeperSignerAddress.toLowerCase()===admin.toLowerCase())throw new Error("NANO_KEEPER_SIGNER_ADDRESS must be separate from ADMIN_PROFIT_WALLET");
  await (await mmVault.setKeeperSigner(keeperSignerAddress)).wait();
  if(!(await mmVault.keepers(keeperAddress)))throw new Error("Configured NanoMMVault keeper was not authorized");console.log("NanoMMVault authorized keeper:",keeperAddress);
  const stableDecimals=Number(await (await ethers.getContractAt(["function decimals() view returns(uint8)"],usdt)).decimals());
