@@ -22,7 +22,7 @@ describe("NanoMasterFullSystemStress — 20 users / 20 bot actors / 200 launches
 
   it("preserves FREE_PER_WALLET=2 across 200 launches: 40 promo and 160 paid with mixed DEX masks", async function () {
     const [admin, treasury] = await ethers.getSigners();
-    const users = await makeWallets(admin, 20, E("0.06"));
+    const users = await makeWallets(admin, 20, E("0.12"));
     const bots = await makeWallets(admin, 20, E("0.02"));
 
     const feed = await deploy("MockPriceFeed", 8, 200_000_000_000n); // $2,000 / BNB
@@ -142,7 +142,8 @@ describe("NanoMasterFullSystemStress — 20 users / 20 bot actors / 200 launches
     let observedWbnbBuyVolume = 0n;
     let observedWbnbSellVolume = 0n;
     async function recordOnChainSwap(txResponse, pairIndex, isBuy) {
-      const receipt = await txResponse.wait();
+      const tx = await txResponse;
+      const receipt = await tx.wait();
       const pair = pairContracts[pairIndex];
       const swapEvent = receipt.logs.map(log => { try { return pair.interface.parseLog(log); } catch { return null; } }).find(event => event && event.name === "Swap");
       expect(swapEvent, "each bot transaction must emit a pair Swap event").not.eq(undefined);
