@@ -81,15 +81,20 @@ jobs:
           set -euo pipefail
           candidates=()
           if [ -n "${BSC_FORK_URL:-}" ]; then candidates+=("$BSC_FORK_URL"); fi
-          candidates+=("https://bsc-dataseed.binance.org/" "https://bsc-dataseed1.defibit.io/" "https://bsc-dataseed1.ninicoin.io/" "https://bsc.publicnode.com")
+          candidates+=("https://bsc.publicnode.com" "https://1rpc.io/bnb" "https://bsc-dataseed1.binance.org/" "https://bsc-dataseed2.binance.org/" "https://bsc-dataseed3.binance.org/" "https://bsc-dataseed.binance.org/" "https://bsc-dataseed1.defibit.io/" "https://bsc-dataseed2.defibit.io/" "https://bsc-dataseed3.ninicoin.io/" "https://bsc-dataseed1.ninicoin.io/")
           NODE_PID=""
           trap 'if [ -n "$NODE_PID" ]; then kill "$NODE_PID" 2>/dev/null || true; fi' EXIT
           success=0
           for candidate in "${candidates[@]}"; do
             echo "Checking BSC fork RPC candidate (URL hidden)"
-            remote_chain=$(curl --silent --max-time 8 -X POST "$candidate" -H 'content-type: application/json' --data '{"jsonrpc":"2.0","method":"eth_chainId","params":[],"id":1}' || true)
+            remote_chain=""
+            for probe_attempt in 1 2 3 4; do
+              remote_chain=$(curl --silent --show-error --max-time 12 -X POST "$candidate" -H 'content-type: application/json' --data '{"jsonrpc":"2.0","method":"eth_chainId","params":[],"id":1}' 2>/dev/null || true)
+              if echo "$remote_chain" | grep -q '"result":"0x38"'; then break; fi
+              if [ "$probe_attempt" -lt 4 ]; then sleep $((probe_attempt * 2)); fi
+            done
             if ! echo "$remote_chain" | grep -q '"result":"0x38"'; then
-              echo "BSC RPC candidate unavailable or rate-limited; trying the next endpoint."
+              echo "BSC RPC candidate unavailable or rate-limited after retries; trying the next endpoint."
               continue
             fi
             export BSC_FORK_URL="$candidate"
