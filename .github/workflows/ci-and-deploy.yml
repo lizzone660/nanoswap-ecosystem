@@ -10,7 +10,7 @@ on:
         description: BSC deployment target, or ci for validation only
         required: true
         type: choice
-        options: [ci, bscTestnet, bscMainnet]
+        options: [ci, bscTestnet, bscMainnet, verify-and-export-only]
         default: ci
       mainnet_confirmation:
         description: Type DEPLOY_TO_BSC_MAINNET to authorize the protected mainnet job
