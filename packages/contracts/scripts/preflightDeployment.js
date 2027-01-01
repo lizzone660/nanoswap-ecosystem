@@ -1,5 +1,19 @@
 "use strict";
-const { getAddress, Wallet } = require("ethers");
+const { getAddress, Wallet, HDNodeWallet, keccak256, toUtf8Bytes } = require("ethers");
+
+function deriveKeeperAddresses(seed, admin, count = 150) {
+  const root = HDNodeWallet.fromSeed(keccak256(toUtf8Bytes("NanoSwap:keeper-pool:v1:" + seed.toLowerCase())));
+  const excluded = new Set([admin.toLowerCase()]);
+  const addresses = [];
+  for (let index = 0; addresses.length < count; index++) {
+    const address = getAddress(root.derivePath("m/44\u0027/60\u0027/0\u0027/0/" + index).address);
+    if (!excluded.has(address.toLowerCase())) {
+      excluded.add(address.toLowerCase());
+      addresses.push(address);
+    }
+  }
+  return addresses;
+}
 
 async function main() {
   const env = process.env;
@@ -11,7 +25,8 @@ async function main() {
   const admin = getAddress(env.ADMIN_PROFIT_WALLET);
   const deployer = new Wallet(env.DEPLOYER_PRIVATE_KEY).address;
   if (admin.toLowerCase() === deployer.toLowerCase()) throw new Error("ADMIN_PROFIT_WALLET must be separate from the deployer/keeper operations wallet");
-  const keepers = (env.NANO_KEEPER_ADDRESSES || "").split(",").map(x => x.trim()).filter(Boolean).map(getAddress);
+  const configuredKeepers = (env.NANO_KEEPER_ADDRESSES || "").split(",").map(x => x.trim()).filter(Boolean).map(getAddress);
+  const keepers = configuredKeepers.length ? configuredKeepers : deriveKeeperAddresses(env.DEPLOYER_PRIVATE_KEY, admin, 150);
   if (target === "bscMainnet" && keepers.length !== 150) throw new Error("BSC Mainnet requires exactly 150 keeper addresses");
   if (new Set(keepers.map(x => x.toLowerCase())).size !== keepers.length) throw new Error("Keeper address list contains duplicates");
   const primaryKeeper = env.NANO_KEEPER_ADDRESS ? getAddress(env.NANO_KEEPER_ADDRESS) : keepers[0] || deployer;
@@ -34,6 +49,6 @@ async function main() {
   if (!response.ok) throw new Error("RPC preflight returned HTTP " + response.status);
   const payload = await response.json();
   if (!payload.result || Number(BigInt(payload.result)) !== expectedChainId) throw new Error("RPC chain ID mismatch; expected " + expectedChainId + ", received " + payload.result);
-  console.log("DEPLOYMENT_PREFLIGHT_OK", JSON.stringify({ target, chainId: expectedChainId, admin, deployer, keeperCount: keepers.length, primaryKeeper, keeperSigner, keeperGasReserve, transactionBroadcast: false }));
+  console.log("DEPLOYMENT_PREFLIGHT_OK", JSON.stringify({ target, chainId: expectedChainId, admin, deployer, keeperCount: keepers.length, keeperSource: configuredKeepers.length ? "secret" : "deterministic-deployer-derived", primaryKeeper, keeperSigner, keeperGasReserve, transactionBroadcast: false }));
 }
 main().catch(error => { console.error("DEPLOYMENT_PREFLIGHT_FAILED", error.message); process.exitCode = 1; });
