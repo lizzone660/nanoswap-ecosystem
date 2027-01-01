@@ -118,7 +118,7 @@ async function main(){
  }
  if(!keeperAddresses.some(x=>x.toLowerCase()===deployer.address.toLowerCase()))await (await mmVault.setKeeper(deployer.address,false)).wait();
  const keeperSignerAddress=env.NANO_KEEPER_SIGNER_ADDRESS?ethers.getAddress(env.NANO_KEEPER_SIGNER_ADDRESS):deployer.address;
- if(keeperSignerAddress.toLowerCase()===admin.toLowerCase())throw new Error("NANO_KEEPER_SIGNER_ADDRESS must be separate from ADMIN_PROFIT_WALLET");
+ if(productionNetwork&&keeperSignerAddress.toLowerCase()===admin.toLowerCase())throw new Error("NANO_KEEPER_SIGNER_ADDRESS must be separate from ADMIN_PROFIT_WALLET");
  await (await mmVault.setKeeperSigner(keeperSignerAddress)).wait();
  if(!(await mmVault.keepers(keeperAddress)))throw new Error("Configured NanoMMVault keeper was not authorized");console.log("NanoMMVault authorized keeper:",keeperAddress);
  const stableDecimals=Number(await (await ethers.getContractAt(["function decimals() view returns(uint8)"],usdt)).decimals());
