@@ -71,7 +71,7 @@ async function main(){
  }
  async function ensureExternalPair(routerAddress,quoteToken){const rr=await ethers.getContractAt(["function factory() view returns(address)"],routerAddress);const f=await ethers.getContractAt(["function getPair(address,address) view returns(address)","function createPair(address,address) returns(address)"],await rr.factory());let p=await f.getPair(await nano.getAddress(),quoteToken);if(p===ethers.ZeroAddress){await (await f.createPair(await nano.getAddress(),quoteToken)).wait();p=await f.getPair(await nano.getAddress(),quoteToken);}await (await nano.setExternalDexPair(p,true)).wait();return p;}
  pairs.pancakeswapNanoWbnb=await ensureExternalPair(pancake,wbnb);pairs.pancakeswapNanoUsdt=await ensureExternalPair(pancake,usdt);pairs.biswapNanoWbnb=await ensureExternalPair(biswap,wbnb);pairs.biswapNanoUsdt=await ensureExternalPair(biswap,usdt);
- for(const [name,address] of Object.entries(pairs))deploymentInventory.push({name:"Pair:"+name,address});
+ for(const [name,address] of Object.entries(pairs)){const ownPair=["nanoWbnb","wbnbUsdt","nanoUsdt","usdtUsdc"].includes(name);deploymentInventory.push({name:"Pair:"+name,address,...(ownPair?{constructorArguments:[],contract:"contracts/core/NanoDexPair.sol:NanoDexPair"}:{})});}
  await (await nano.setNanoSwapPair(pairs.nanoWbnb)).wait();
  await (await nano.setExternalDexPair(pairs.nanoUsdt,true)).wait();
  await (await nano.setTaxExemptBatch([nanoAdapter.target,pancakeAdapter.target,biswapAdapter.target],true)).wait();
@@ -187,7 +187,7 @@ async function main(){
  require("./exportDeploymentArtifacts")({manifestPath,artifactRoot:path.resolve(__dirname,"../artifacts/contracts"),frontendConfigDir:path.resolve(__dirname,"../../frontend/src/config"),adminPublicDir:path.resolve(__dirname,"../../../apps/admin-dashboard/public"),integrationsDir:path.resolve(__dirname,"../../integrations")});
  if(productionNetwork&&!env.BSCSCAN_API_KEY)throw new Error("BSCSCAN_API_KEY is required for Etherscan V2/Sourcify verification");
  if(env.BSCSCAN_API_KEY){
-  const verifyInventory=deploymentInventory.filter(item=>!item.name.startsWith("Pair:"));
+  const verifyInventory=deploymentInventory.filter(item=>!item.name.startsWith("Pair:")||item.contract);
   for(const item of verifyInventory){
    const verifyArgs={address:item.address,constructorArguments:item.constructorArguments||[]};
    if(item.contract)verifyArgs.contract=item.contract;
