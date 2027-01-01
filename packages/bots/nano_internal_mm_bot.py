@@ -36,6 +36,7 @@ ROUTER_ABI = [
 ]
 VAULT_ABI = [
     {"type":"function","name":"keeperSigner","stateMutability":"view","inputs":[],"outputs":[{"type":"address"}]},
+    {"type":"function","name":"keepers","stateMutability":"view","inputs":[{"name":"keeper","type":"address"}],"outputs":[{"type":"bool"}]},
     {"type":"function","name":"strategies","stateMutability":"view","inputs":[{"name":"user","type":"address"},{"name":"token","type":"address"}],"outputs":[{"name":"wbnbBalance","type":"uint256"},{"name":"tokenInventory","type":"uint256"},{"name":"costBasisWbnb","type":"uint256"},{"name":"realizedProfit","type":"uint256"},{"name":"purchasedTokenInventory","type":"uint256"},{"name":"active","type":"bool"},{"name":"licensedTier","type":"uint8"}]},
     {"type":"function","name":"executeStrategyTrade","stateMutability":"nonpayable","inputs":[{"name":"user","type":"address"},{"name":"token","type":"address"},{"name":"router","type":"address"},{"name":"buy","type":"bool"},{"name":"amountIn","type":"uint256"},{"name":"minOut","type":"uint256"}],"outputs":[{"type":"uint256"}]},
     {"type":"event","name":"StrategyConfigured","anonymous":false,"inputs":[{"indexed":true,"name":"user","type":"address"},{"indexed":true,"name":"token","type":"address"},{"indexed":false,"name":"licensedTier","type":"uint8"},{"indexed":false,"name":"active","type":"bool"}]}
