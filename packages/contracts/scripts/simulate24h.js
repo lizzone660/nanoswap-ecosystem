@@ -212,6 +212,7 @@ async function main() {
   }
 
   // V3 singleton pools, multi-asset swaps and flash-loan fee settlement.
+  const v3LedgerStartBlock = await ethers.provider.getBlockNumber();
   const v3DevBefore = await treasury.devAccruedWbnb();
   const v3EcoBefore = await treasury.ecosystemAccruedWbnb();
   const v3Pool = await at("NanoV3SingletonPool", d.v3.singletonPool);
@@ -347,6 +348,12 @@ async function main() {
 
   // Gas comparison: singleton multi-hop estimate against standard two-pair router estimate.
   try {
+    // Replenish balanced depth after V3 activity before measuring the multi-hop gas path.
+    await (await wbnb.connect(admin).deposit({ value: E("0.2") })).wait();
+    await (await usdt.connect(admin).mint(await admin.getAddress(), usd(400))).wait();
+    await (await wbnb.connect(admin).approve(await v3Pool.getAddress(), E("0.2"))).wait();
+    await (await usdt.connect(admin).approve(await v3Pool.getAddress(), usd(400))).wait();
+    await (await v3Pool.addLiquidity(v3PoolId, E("0.2"), usd(400))).wait();
     await (await wbnb.connect(admin).approve(await v3Pool.getAddress(), E("0.01"))).wait();
     const singletonGas = await v3Pool.multiHopSwap.estimateGas([v3PoolId, v3PoolId], [true, false], E("0.001"), 1, await admin.getAddress());
     const standardRouter = await at("NanoDexRouter", d.routers.nano);
@@ -384,7 +391,9 @@ async function main() {
   // WBNB-denominated V3 fees are already credited by each fee-producing module.
   console.log("V3 singleton swaps:", v3SwapCount, "; flash loans: 1; perp opens: 1; TWAP slices: 3; ALM deposits: 1; predictions settled: 1; Dutch auctions filled: 1.");
   console.log("V3 WBNB ledger credits: developer", ethers.formatEther((await treasury.devAccruedWbnb())-v3DevBefore), "WBNB; ecosystem", ethers.formatEther((await treasury.ecosystemAccruedWbnb())-v3EcoBefore), "WBNB.");
-  let v3FeeWbnb = ((await treasury.devAccruedWbnb()) - v3DevBefore) + ((await treasury.ecosystemAccruedWbnb()) - v3EcoBefore);
+  const v3FeeSources = new Set([d.v3.singletonPool, d.v3.derivativesAndIntents, d.v3.yieldAndSocialEngine].map((address) => address.toLowerCase()));
+  const v3LedgerCredits = await treasury.queryFilter(treasury.filters.LedgerCredited(), v3LedgerStartBlock, "latest");
+  const v3FeeWbnb = v3LedgerCredits.reduce((total, event) => v3FeeSources.has(event.args.source.toLowerCase()) ? total + event.args.wbnbReceived : total, 0n);
 
   // Explicitly cross the $250 ecosystem threshold and $10k developer threshold.
   await (await users[0].sendTransaction({ to: d.treasury, value: E("0.5") })).wait();
