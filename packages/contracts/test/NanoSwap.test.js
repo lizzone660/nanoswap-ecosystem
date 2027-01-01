@@ -27,7 +27,7 @@ describe("NanoSwap Milestone 2",function(){
   expect(await l.PROMO_COUNT()).eq(500n);expect(await l.curveFeeBpsForIndex(500)).eq(0);expect(await l.curveFeeBpsForIndex(501)).eq(25);
   expect(await l.migrationFeeUsdE8ForIndex(50)).eq(5000000000n);expect(await l.migrationFeeUsdE8ForIndex(51)).eq(5000000000n);
   const v=await l.minimumDevBuyWei(),promo=await l.minimumPromoDevBuyWei();expect(v).eq(E("0.005"));expect(promo).eq(0n);await expect(l.connect(bob).createToken("Invalid Deposit","LOW",E("1000000000"),0,0,0,{value:1n})).revertedWith("PROMO_NO_INITIAL_BUY");await l.connect(alice).createToken("One","ONE",E("1000000000"),0,0,0);await l.connect(alice).createToken("Two","TWO",E("1000000000"),0,0,0);
-  await expect(l.connect(alice).createToken("Three","THR",E("1000000"),0,0,0,{value:v})).revertedWith("FREE_LIMIT");
+  const third=await l.connect(alice).createToken("Three","THR",E("1000000"),0,0,0,{value:v});const thirdReceipt=await third.wait();const thirdEvent=thirdReceipt.logs.map(x=>{try{return l.interface.parseLog(x)}catch{return null}}).find(x=>x&&x.name==="CurveCreated");expect(thirdEvent.args.promo).eq(false);const thirdCurve=await ethers.getContractAt("NanoBondingCurve",thirdEvent.args.curve);expect(await thirdCurve.curveFeeBps()).eq(25n);expect(await l.creatorPromoCount(alice.address)).eq(2n);expect(await l.promoLaunchesUsed()).eq(2n);await expect(l.connect(alice).createToken("Underpaid","LOW",E("1000000"),0,0,0,{value:v-1n})).revertedWith("DEV_BUY");
   await l.pause();await expect(l.connect(bob).createToken("Paused","P","1000000",0,0,0,{value:v})).reverted;
  });
  it("uses virtual-reserve constant-product quotes and converts migration fees from USD",async()=>{
