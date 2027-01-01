@@ -149,17 +149,14 @@ async function recoverMainnetDeployment(options={}){
  const pairs={};
  for(const [name,p] of Object.entries(PAIRS)){const address=ethers.getAddress(p.address),code=await provider.getCode(address);if(!code||code==="0x")throw Error("Missing pair bytecode: "+name);pairs[name]=address;}
  const manifest={chainId:"56",deployer,treasury:a("NanoTreasurySplitter"),nano:a("NanoToken"),factory:a("NanoDexFactory"),nanoRouter:a("NanoDexRouter"),routers:{nano:a("NanoDexRouter"),pancakeswap:"0x10ED43C718714eb63d5aA57B78B54704E256024E",biswap:"0x3a6d8cA21D1CF76F653A67577FA0D27453350dD8"},launchpad:a("NanoLaunchpad"),migrationController:a("NanoMigrationController"),marketReserveVault:a("NanoMarketReserveVault"),tokenLiquidityExecutor:a("NanoTokenLiquidityExecutor"),tokenDeployer:a("NanoCurveTokenDeployer"),aggregator:a("NanoAggregatorRouter"),ecosystem:{botRouter:a("NanoBotRouter"),creatorSuite:a("NanoCreatorSuite"),lens:a("NanoLens"),smartOrders:a("NanoSmartOrders"),arenaStaking:a("NanoArenaStaking"),rebateAndAsiaHub:a("NanoRebateAndAsiaHub"),mmVault:a("NanoMMVault")},v2:{defiVaults:a("NanoDeFiVaultsV2"),socialFi:a("NanoSocialFiV2"),commerceB2B:a("NanoCommerceB2BV2")},v3:{singletonPool:a("NanoV3SingletonPool"),derivativesAndIntents:a("NanoV3DerivativesAndIntents"),yieldAndSocialEngine:a("NanoV3YieldAndSocialEngine"),yieldAdapter:a("NanoV3YieldAdapter")},adapters:{nano:a("TriDexRouterAdapter(NanoSwap)"),pancakeswap:a("TriDexRouterAdapter(PancakeSwap)"),biswap:a("TriDexRouterAdapter(Biswap)")},pairs,external:{wbnb:"0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c",usdt:"0x55d398326f99059fF775485246999027B3197955",usdc:"0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d",priceFeed:"0x0567F2323251f0Aab15c8dFb1967E4e8A7D42aeE"},deploymentInventory:inventory,pairInventory:Object.entries(PAIRS).map(([name,p])=>({name:"Pair:"+name,address:ethers.getAddress(p.address),classification:p.classification})),recovery:{sourceRunId:"53129750962",mode:"read-only-rpc-only",chainId:"56",deployer,scanStartBlock:scan.startBlock,scanEndBlock:scan.endBlock,deployerTransactionCount:scan.transactions.length,nanoSwapContractCount:inventory.length,pairCount:Object.keys(pairs).length,transactionBroadcasts:0,explorerApiCalls:0}};
- fs.mkdirSync(path.dirname(manifestPath),{recursive:true});fs.writeFileSync(manifestPath,JSON.stringify(manifest,safe,2)+"\n");
  const exporter=require("./exportDeploymentArtifacts");
  const frontendConfigDir=options.frontendConfigDir||path.resolve(__dirname,"../../frontend/src/config");
  const adminPublicDir=options.adminPublicDir||path.resolve(__dirname,"../../../apps/admin-dashboard/public");
  const integrationsDir=options.integrationsDir||path.resolve(__dirname,"../../integrations");
- const result=exporter({manifestPath,artifactRoot:root,frontendConfigDir,adminPublicDir,integrationsDir});
  const bundleRoot=options.bundleRoot||path.resolve(__dirname,"../nanoswap-bsc-mainnet-recovery-bundle");
  fs.rmSync(bundleRoot,{recursive:true,force:true});
  for(const dir of ["standard-json-inputs","constructor-args","contracts","provider-integration-registry"])fs.mkdirSync(path.join(bundleRoot,dir),{recursive:true});
- fs.copyFileSync(manifestPath,path.join(bundleRoot,"deployedAddresses.json"));
- fs.copyFileSync(path.join(frontendConfigDir,"abi.json"),path.join(bundleRoot,"abi.json"));
+ let result;
  for(const name of ["global-aggregator-registry.json","global-listing-registry.json",...fs.readdirSync(integrationsDir).filter(x=>x.endsWith(".template.json"))]){
   fs.copyFileSync(path.join(integrationsDir,name),path.join(bundleRoot,"provider-integration-registry",name));
  }
@@ -170,19 +167,32 @@ async function recoverMainnetDeployment(options={}){
   const stdFile="standard-json-inputs/"+buildInfo.id+".json";
   if(!standardInputs.has(buildInfo.id)){
    fs.writeFileSync(path.join(bundleRoot,stdFile),JSON.stringify(buildInfo.input,null,2)+"\n");
-   standardInputs.set(buildInfo.id,stdFile);
+   standardInputs.set(buildInfo.id,{file:stdFile,input:buildInfo.input});
   }
   const argFile="constructor-args/"+safeFileName(item.name)+".hex";
   fs.writeFileSync(path.join(bundleRoot,argFile),item.constructorArgsHex+"\n");
   const contractRecord={name:item.name,address:item.address,contractIdentifier:item.contract,compilerVersion:item.compilerVersion,standardJsonInput:stdFile,constructorArgumentsHex:argFile,creationTransactionHash:item.creationTxHash,creationType:item.creationType,deployerNonce:item.deployerNonce,blockNumber:item.blockNumber};
   fs.writeFileSync(path.join(bundleRoot,"contracts",safeFileName(item.name)+".json"),JSON.stringify(contractRecord,null,2)+"\n");
   const status=await submitSourcifyV2(item.address,artifact,item.constructorArguments,item.creationType==="direct"?item.creationTxHash:null,buildInfo);
+  Object.assign(item,{sourcifyV2:status,standardJsonInputFile:stdFile,constructorArgsHexFile:argFile});
   verification.push({...contractRecord,sourcifyV2:status});
   console.log("SOURCIFY_V2_"+status.status.toUpperCase().replace(/[^A-Z]+/g,"_"),item.name,item.address,JSON.stringify(status));
   if(options.enableBscScanVerify===true&&process.env.BSCSCAN_API_KEY){
    try{await hre.run("verify:verify",{address:item.address,contract:item.contract,constructorArguments:item.constructorArguments});console.log("BSCSCAN_VERIFIED",item.name);}
    catch(error){console.warn("BSCSCAN_NON_FATAL_FAILURE",item.name,String(error.message||error));}
   }
+ }
+ manifest.recovery.sourcifyVerification=verification;
+ manifest.recovery.standardJsonInputs=Object.fromEntries([...standardInputs].map(([id,value])=>[id,{file:value.file,input:value.input}]));
+ manifest.recovery.constructorArgumentsHex=Object.fromEntries(inventory.map(item=>[item.name,item.constructorArgsHex]));
+ manifest.recovery.recoveryArtifactFiles=inventory.map(item=>({name:item.name,address:item.address,standardJsonInputFile:item.standardJsonInputFile,constructorArgsHexFile:item.constructorArgsHexFile,sourcifyVerificationId:item.sourcifyV2&&item.sourcifyV2.verificationId||null}));
+ fs.mkdirSync(path.dirname(manifestPath),{recursive:true});
+ fs.writeFileSync(manifestPath,JSON.stringify(manifest,safe,2)+"\n");
+ result=exporter({manifestPath,artifactRoot:root,frontendConfigDir,adminPublicDir,integrationsDir});
+ fs.copyFileSync(manifestPath,path.join(bundleRoot,"deployedAddresses.json"));
+ fs.copyFileSync(path.join(frontendConfigDir,"abi.json"),path.join(bundleRoot,"abi.json"));
+ for(const name of ["global-aggregator-registry.json","global-listing-registry.json",...fs.readdirSync(integrationsDir).filter(x=>x.endsWith(".template.json"))]){
+  fs.copyFileSync(path.join(integrationsDir,name),path.join(bundleRoot,"provider-integration-registry",name));
  }
  const report={chainId:56,mode:"read-only-rpc-only",explorerApiCalls:0,contracts:inventory.length,pairs:Object.keys(pairs).length,scan:{startBlock:scan.startBlock,endBlock:scan.endBlock,deployerTransactionCount:scan.transactions.length,transactions:scan.transactions},sourcifyVerification:verification,optionalBscScanAttempted:options.enableBscScanVerify===true&&Boolean(process.env.BSCSCAN_API_KEY)};
  fs.writeFileSync(path.join(bundleRoot,"verification-jobs.json"),JSON.stringify(verification,null,2)+"\n");
