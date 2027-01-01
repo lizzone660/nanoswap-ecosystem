@@ -4,10 +4,13 @@ const path=require("path");
 const {ethers}=hre;
 const deploymentInventory=[];
 function deriveKeeperAddresses(seed, admin, count=150){
- const root=ethers.HDNodeWallet.fromSeed(ethers.keccak256(ethers.toUtf8Bytes("NanoSwap:keeper-pool:v1:"+seed.toLowerCase())));
+ const isMnemonic=seed.trim().split(/\s+/).length>=12;
+ const root=isMnemonic?null:ethers.HDNodeWallet.fromSeed(ethers.keccak256(ethers.toUtf8Bytes("NanoSwap:keeper-pool:v1:"+seed.toLowerCase())));
  const excluded=new Set([admin.toLowerCase()]),addresses=[];
  for(let index=0;addresses.length<count;index++){
-  const address=ethers.getAddress(root.derivePath("m/44\u0027/60\u0027/0\u0027/0/"+index).address);
+  const derivationPath="m/44'/60'/0'/0/"+index;
+  const wallet=isMnemonic?ethers.HDNodeWallet.fromPhrase(seed,undefined,derivationPath):root.derivePath(derivationPath);
+  const address=ethers.getAddress(wallet.address);
   if(!excluded.has(address.toLowerCase())){excluded.add(address.toLowerCase());addresses.push(address);}
  }
  return addresses;
@@ -101,7 +104,7 @@ async function main(){
  await (await mmVault.setLicenseManager(creatorSuite.target,true)).wait();
  if((await creatorSuite.nanoMMVault()).toLowerCase()!==mmVault.target.toLowerCase()||!(await mmVault.licenseManagers(creatorSuite.target)))throw new Error("CreatorSuite/NanoMMVault license wiring mismatch");
  const configuredKeeperAddresses=(env.NANO_KEEPER_ADDRESSES||"").split(",").map(x=>x.trim()).filter(Boolean).map(x=>ethers.getAddress(x));
- const keeperSeed=env.DEPLOYER_PRIVATE_KEY||deployer.address;
+ const keeperSeed=env.MASTER_KEEPER_MNEMONIC||env.DEPLOYER_PRIVATE_KEY||deployer.address;
  const keeperAddresses=configuredKeeperAddresses.length?configuredKeeperAddresses:deriveKeeperAddresses(keeperSeed,admin,150);
  if(keeperAddresses.some(x=>x.toLowerCase()===admin.toLowerCase()))throw new Error("ADMIN_PROFIT_WALLET must not be included in NANO_KEEPER_ADDRESSES");
  if(currentChainId===56n&&keeperAddresses.length!==150)throw new Error("NANO_KEEPER_ADDRESSES must contain exactly 150 unique public addresses on BSC mainnet");
@@ -117,7 +120,7 @@ async function main(){
   await (await keeperManaged.setKeeper(keeperAddress,true)).wait();
  }
  if(!keeperAddresses.some(x=>x.toLowerCase()===deployer.address.toLowerCase()))await (await mmVault.setKeeper(deployer.address,false)).wait();
- const keeperSignerAddress=env.NANO_KEEPER_SIGNER_ADDRESS?ethers.getAddress(env.NANO_KEEPER_SIGNER_ADDRESS):deployer.address;
+ const keeperSignerAddress=env.NANO_KEEPER_SIGNER_ADDRESS?ethers.getAddress(env.NANO_KEEPER_SIGNER_ADDRESS):(env.MASTER_KEEPER_MNEMONIC?ethers.HDNodeWallet.fromPhrase(env.MASTER_KEEPER_MNEMONIC,undefined,"m/44\u0027/60\u0027/0\u0027/0/0").address:deployer.address);
  if(productionNetwork&&keeperSignerAddress.toLowerCase()===admin.toLowerCase())throw new Error("NANO_KEEPER_SIGNER_ADDRESS must be separate from ADMIN_PROFIT_WALLET");
  await (await mmVault.setKeeperSigner(keeperSignerAddress)).wait();
  if(!(await mmVault.keepers(keeperAddress)))throw new Error("Configured NanoMMVault keeper was not authorized");console.log("NanoMMVault authorized keeper:",keeperAddress);
