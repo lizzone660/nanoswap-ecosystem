@@ -349,3 +349,88 @@ jobs:
           name: nanoswap-deployed-addresses-${{ inputs.network }}
           path: packages/frontend/src/config/deployedAddresses.json
           if-no-files-found: warn
+
+  recover_mainnet:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.network == 'verify-and-export-only'
+    needs: test
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/contracts
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: packages/contracts/pnpm-lock.yaml
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Compile exact contract artifacts
+        run: pnpm exec hardhat compile
+      - name: Validate recovery script
+        run: node --check scripts/recoverMainnetDeployment.js
+      - name: Recover and BscScan-verify BSC Mainnet contracts (read-only)
+        env:
+          BSC_MAINNET_RPC_URL: ${{ secrets.BSC_MAINNET_RPC_URL }}
+          BSCSCAN_API_KEY: ${{ secrets.BSCSCAN_API_KEY }}
+        run: |
+          set -euo pipefail
+          unset PRIVATE_KEY DEPLOYER_PRIVATE_KEY
+          pnpm exec hardhat run scripts/recoverMainnetDeployment.js --network bscMainnet
+      - name: Print exact canonical Mainnet manifest
+        run: |
+          set -euo pipefail
+          test -s deployments/unified-deployment-manifest.json
+          echo "===== BEGIN CANONICAL BSC MAINNET MANIFEST ====="
+          cat deployments/unified-deployment-manifest.json
+          echo "===== END CANONICAL BSC MAINNET MANIFEST ====="
+      - name: Upload complete recovered deployment bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: nanoswap-bsc-mainnet-recovery-bundle
+          if-no-files-found: error
+          path: |
+            packages/contracts/deployments/unified-deployment-manifest.json
+            packages/frontend/src/config/deployedAddresses.json
+            packages/frontend/src/config/abi.json
+            apps/admin-dashboard/public/deployedAddresses.json
+            apps/admin-dashboard/public/abi.json
+            packages/integrations/global-aggregator-registry.json
+            packages/integrations/global-listing-registry.json
+            packages/integrations/*.template.json
+      - name: Optional website and admin dashboard sync
+        env:
+          NANOSWAP_REPO_SYNC_TOKEN: ${{ secrets.NANOSWAP_REPO_SYNC_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${NANOSWAP_REPO_SYNC_TOKEN:-}" ]; then
+            echo "NANOSWAP_REPO_SYNC_TOKEN unset: no cross-repository push. Use the exact manifest printed above and the uploaded recovery bundle."
+            exit 0
+          fi
+          git clone "https://x-access-token:${NANOSWAP_REPO_SYNC_TOKEN}@github.com/nanoswapp/NanoSwap-website-.git" sync-website
+          git clone "https://x-access-token:${NANOSWAP_REPO_SYNC_TOKEN}@github.com/nanoswapp/NanoSwap-admin-dashboard.git" sync-admin
+          mkdir -p sync-website/src/config sync-admin/public
+          cp packages/frontend/src/config/deployedAddresses.json sync-website/src/config/deployedAddresses.json
+          cp packages/frontend/src/config/abi.json sync-website/src/config/abi.json
+          cp packages/frontend/src/config/deployedAddresses.json sync-admin/public/deployedAddresses.json
+          cp packages/frontend/src/config/abi.json sync-admin/public/abi.json
+          for repo_dir in sync-website sync-admin; do
+            git -C "$repo_dir" config user.name "github-actions[bot]"
+            git -C "$repo_dir" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            if [ "$repo_dir" = "sync-website" ]; then
+              git -C "$repo_dir" add src/config/deployedAddresses.json src/config/abi.json
+            else
+              git -C "$repo_dir" add public/deployedAddresses.json public/abi.json
+            fi
+            if ! git -C "$repo_dir" diff --cached --quiet; then
+              git -C "$repo_dir" commit -m "chore(deploy): recover BSC Mainnet manifest [skip ci]"
+              git -C "$repo_dir" push origin HEAD:main
+            fi
+          done
