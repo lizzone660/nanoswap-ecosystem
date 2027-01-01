@@ -12,7 +12,7 @@ function deriveKeeperAddresses(seed, admin, count=150){
  }
  return addresses;
 }
-async function deploy(name,...args){const F=await ethers.getContractFactory(name);const c=await F.deploy(...args);await c.waitForDeployment();const address=await c.getAddress();deploymentInventory.push({name,address});console.log("deployed",name,address);return c;}
+async function deploy(name,...args){const F=await ethers.getContractFactory(name);const c=await F.deploy(...args);await c.waitForDeployment();const address=await c.getAddress();deploymentInventory.push({name,address,constructorArguments:args});console.log("deployed",name,address);return c;}
 async function main(){
  const [deployer]=await ethers.getSigners(),env=process.env;
  const currentChainId=(await ethers.provider.getNetwork()).chainId;
@@ -56,9 +56,9 @@ async function main(){
  const nanoRouter=await deploy("NanoDexRouter",await factory.getAddress(),wbnb);
  const Adapter=await ethers.getContractFactory("TriDexRouterAdapter");
  const nanoAdapter=await Adapter.deploy(await nanoRouter.getAddress(),await nano.getAddress(),wbnb,await treasury.getAddress(),true);await nanoAdapter.waitForDeployment();
- const pancakeAdapter=await Adapter.deploy(pancake,await nano.getAddress(),wbnb,await treasury.getAddress(),local);await pancakeAdapter.waitForDeployment();deploymentInventory.push({name:"TriDexRouterAdapter(PancakeSwap)",address:await pancakeAdapter.getAddress()});
- const biswapAdapter=await Adapter.deploy(biswap,await nano.getAddress(),wbnb,await treasury.getAddress(),local);await biswapAdapter.waitForDeployment();deploymentInventory.push({name:"TriDexRouterAdapter(Biswap)",address:await biswapAdapter.getAddress()});
- deploymentInventory.push({name:"TriDexRouterAdapter(NanoSwap)",address:await nanoAdapter.getAddress()});
+ const pancakeAdapter=await Adapter.deploy(pancake,await nano.getAddress(),wbnb,await treasury.getAddress(),local);await pancakeAdapter.waitForDeployment();deploymentInventory.push({name:"TriDexRouterAdapter(PancakeSwap)",address:await pancakeAdapter.getAddress(),constructorArguments:[pancake,nano.target,wbnb,treasury.target,local]});
+ const biswapAdapter=await Adapter.deploy(biswap,await nano.getAddress(),wbnb,await treasury.getAddress(),local);await biswapAdapter.waitForDeployment();deploymentInventory.push({name:"TriDexRouterAdapter(Biswap)",address:await biswapAdapter.getAddress(),constructorArguments:[biswap,nano.target,wbnb,treasury.target,local]});
+ deploymentInventory.push({name:"TriDexRouterAdapter(NanoSwap)",address:await nanoAdapter.getAddress(),constructorArguments:[nanoRouter.target,nano.target,wbnb,treasury.target,true]});
  await (await treasury.configureSettlement(wbnb,pancake,feed,100,86400)).wait();
   await (await treasury.configureFeeRouters([pancake,biswap,nanoRouter.target])).wait();
   const expectedFeeRouters=[pancake,biswap,nanoRouter.target];
@@ -83,7 +83,7 @@ async function main(){
  const liquidityExecutor=await deploy("NanoTokenLiquidityExecutor",nanoRouter.target,wbnb);
  await (await nano.setMigrationController(migration.target)).wait();
  const marketReserveVault=await migration.marketReserveVault();
- deploymentInventory.push({name:"NanoMarketReserveVault (constructor-created)",address:marketReserveVault});
+ deploymentInventory.push({name:"NanoMarketReserveVault",address:marketReserveVault,constructorArguments:[nano.target,migration.target],contract:"contracts/tokens/NanoMigrationController.sol:NanoMarketReserveVault"});
  await (await nano.setAutoLiquidityExecutor(liquidityExecutor.target)).wait();
  const botRouter=await deploy("NanoBotRouter",nanoRouter.target,treasury.target);
  const creatorSuite=await deploy("NanoCreatorSuite",launchpad.target,treasury.target);
@@ -185,7 +185,25 @@ async function main(){
  console.log("Verified deployed contract inventory:",deploymentInventory.length);for(const item of deploymentInventory)console.log("VERIFIED_CONTRACT",item.name,item.address);
  const target=path.resolve(__dirname,"../../frontend/src/config/deployedAddresses.json");fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,JSON.stringify(out,null,2)+"\n");const manifestPath=path.resolve(__dirname,"../deployments/unified-deployment-manifest.json");fs.mkdirSync(path.dirname(manifestPath),{recursive:true});fs.writeFileSync(manifestPath,JSON.stringify(out,null,2)+"\n");console.log("Deployed addresses written to",target);console.log("Unified deployment manifest written to",manifestPath);
  require("./exportDeploymentArtifacts")({manifestPath,artifactRoot:path.resolve(__dirname,"../artifacts/contracts"),frontendConfigDir:path.resolve(__dirname,"../../frontend/src/config"),adminPublicDir:path.resolve(__dirname,"../../../apps/admin-dashboard/public"),integrationsDir:path.resolve(__dirname,"../../integrations")});
- if(env.BSCSCAN_API_KEY){const verify=[[treasury.target,[admin,nanoPred,usdt]],[nano.target,[treasuryPred,ethers.parseEther(env.NANO_TOTAL_SUPPLY||"100000000000")]],[factory.target,[treasury.target]],[nanoRouter.target,[factory.target,wbnb]],[launchpad.target,[treasury.target,feed,[nanoAdapter.target,pancakeAdapter.target,biswapAdapter.target]]],[migration.target,[nano.target,admin,nanoRouter.target,wbnb,feed,[nanoAdapter.target,pancakeAdapter.target,biswapAdapter.target]]],[defiV2.target,[treasury.target,usdt,stableDecimals]],[socialFiV2.target,[treasury.target,usdt,stableDecimals]],[commerceB2BV2.target,[treasury.target,usdt,stableDecimals]]];for(const [address,args] of verify){try{await hre.run("verify:verify",{address,constructorArguments:args});}catch(e){console.warn("Verification pending/failed",address,e.message);}}}
+ if(productionNetwork&&!env.BSCSCAN_API_KEY)throw new Error("BSCSCAN_API_KEY is required for Etherscan V2/Sourcify verification");
+ if(env.BSCSCAN_API_KEY){
+  const verifyInventory=deploymentInventory.filter(item=>!item.name.startsWith("Pair:"));
+  for(const item of verifyInventory){
+   const verifyArgs={address:item.address,constructorArguments:item.constructorArguments||[]};
+   if(item.contract)verifyArgs.contract=item.contract;
+   try{
+    await hre.run("verify:verify",verifyArgs);
+    console.log("CONTRACT_VERIFIED",item.name,item.address,"etherscan-v2+sourcify");
+   }catch(error){
+    const message=String(error.message||error);
+    if(/already verified|already been verified|source code already verified/i.test(message)){
+     console.log("CONTRACT_ALREADY_VERIFIED",item.name,item.address);
+     continue;
+    }
+    throw new Error("Contract verification failed for "+item.name+" at "+item.address+": "+message);
+   }
+  }
+ }
  const deploymentBalanceAfter=await ethers.provider.getBalance(deployer.address);
  const balanceDeltaWei=deploymentBalanceBefore-deploymentBalanceAfter;
  if(currentChainId===56n){
