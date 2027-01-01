@@ -393,7 +393,7 @@ async function main() {
   console.log("V3 WBNB ledger credits: developer", ethers.formatEther((await treasury.devAccruedWbnb())-v3DevBefore), "WBNB; ecosystem", ethers.formatEther((await treasury.ecosystemAccruedWbnb())-v3EcoBefore), "WBNB.");
   const v3FeeSources = new Set([d.v3.singletonPool, d.v3.derivativesAndIntents, d.v3.yieldAndSocialEngine].map((address) => address.toLowerCase()));
   const v3LedgerCredits = await treasury.queryFilter(treasury.filters.LedgerCredited(), v3LedgerStartBlock, "latest");
-  const v3FeeWbnb = v3LedgerCredits.reduce((total, event) => v3FeeSources.has(event.args.source.toLowerCase()) ? total + event.args.wbnbReceived : total, 0n);
+  let v3FeeWbnb = v3LedgerCredits.reduce((total, event) => v3FeeSources.has(event.args.source.toLowerCase()) ? total + event.args.wbnbReceived : total, 0n);
 
   // Explicitly cross the $250 ecosystem threshold and $10k developer threshold.
   await (await users[0].sendTransaction({ to: d.treasury, value: E("0.5") })).wait();
