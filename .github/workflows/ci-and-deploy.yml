@@ -257,6 +257,7 @@ jobs:
         env:
           DEPLOY_TARGET: ${{ inputs.network }}
           DEPLOYER_PRIVATE_KEY: ${{ secrets.DEPLOYER_PRIVATE_KEY }}
+          MASTER_KEEPER_MNEMONIC: ${{ secrets.MASTER_KEEPER_MNEMONIC }}
           ADMIN_PROFIT_WALLET: ${{ secrets.ADMIN_PROFIT_WALLET }}
           NANO_KEEPER_SIGNER_ADDRESS: ${{ secrets.NANO_KEEPER_SIGNER_ADDRESS }}
           NANO_KEEPER_ADDRESS: ${{ secrets.NANO_KEEPER_ADDRESS }}
@@ -273,6 +274,7 @@ jobs:
       - name: Deploy and verify contracts
         env:
           DEPLOYER_PRIVATE_KEY: ${{ secrets.DEPLOYER_PRIVATE_KEY }}
+          MASTER_KEEPER_MNEMONIC: ${{ secrets.MASTER_KEEPER_MNEMONIC }}
           BSCSCAN_API_KEY: ${{ secrets.BSCSCAN_API_KEY }}
           BSC_MAINNET_RPC_URL: ${{ secrets.BSC_MAINNET_RPC_URL }}
           BSC_TESTNET_RPC_URL: ${{ secrets.BSC_TESTNET_RPC_URL }}
