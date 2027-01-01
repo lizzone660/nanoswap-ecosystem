@@ -15,5 +15,5 @@ module.exports={
   bscMainnet:{url:process.env.BSC_MAINNET_RPC_URL||"https://bsc-dataseed.binance.org",chainId:56,accounts}
  },
  etherscan:{apiKey:process.env.BSCSCAN_API_KEY||""},
- sourcify:{enabled:true}
+ sourcify:{enabled:false}
 };
