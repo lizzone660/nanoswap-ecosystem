@@ -29,13 +29,13 @@ jobs:
       - name: Checkout NanoSwap website for cross-repository ABI verification
         uses: actions/checkout@v4
         with:
-          repository: lizzone660/NanoSwap-website-
+          repository: nanoswapp/NanoSwap-website-
           ref: main
           path: NanoSwap-website-
       - name: Checkout standalone admin dashboard for cross-repository ABI verification
         uses: actions/checkout@v4
         with:
-          repository: lizzone660/NanoSwap-admin-dashboard
+          repository: nanoswapp/NanoSwap-admin-dashboard
           ref: main
           path: NanoSwap-admin-dashboard
       - uses: pnpm/action-setup@v4
@@ -289,6 +289,60 @@ jobs:
           NANO_KEEPER_GAS_RESERVE_ADDRESS: ${{ secrets.NANO_KEEPER_GAS_RESERVE_ADDRESS }}
           NANO_CEX_HOT_WALLETS: ${{ secrets.NANO_CEX_HOT_WALLETS }}
         run: pnpm exec hardhat run scripts/deployAll.js --network ${{ inputs.network }}
+      - name: Export complete deployment manifest, ABI and integration registries
+        env:
+          BSCSCAN_API_KEY: ${{ secrets.BSCSCAN_API_KEY }}
+        run: node scripts/exportDeploymentArtifacts.js
+      - name: Upload complete deployment bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: nanoswap-deployment-bundle-${{ inputs.network }}
+          if-no-files-found: error
+          path: |
+            packages/frontend/src/config/deployedAddresses.json
+            packages/frontend/src/config/abi.json
+            packages/integrations/global-aggregator-registry.json
+            packages/integrations/global-listing-registry.json
+            packages/integrations/*.template.json
+            packages/contracts/deployments/unified-deployment-manifest.json
+      - name: Sync deployment bundle to website repository
+        if: ${{ secrets.NANOSWAP_REPO_SYNC_TOKEN != '' }}
+        uses: actions/checkout@v4
+        with:
+          repository: nanoswapp/NanoSwap-website-
+          ref: main
+          token: ${{ secrets.NANOSWAP_REPO_SYNC_TOKEN }}
+          path: sync-website
+      - name: Sync deployment bundle to admin repository
+        if: ${{ secrets.NANOSWAP_REPO_SYNC_TOKEN != '' }}
+        uses: actions/checkout@v4
+        with:
+          repository: nanoswapp/NanoSwap-admin-dashboard
+          ref: main
+          token: ${{ secrets.NANOSWAP_REPO_SYNC_TOKEN }}
+          path: sync-admin
+      - name: Commit and push website/admin deployment manifests
+        if: ${{ secrets.NANOSWAP_REPO_SYNC_TOKEN != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p sync-website/src/config sync-admin/public
+          cp packages/frontend/src/config/deployedAddresses.json sync-website/src/config/deployedAddresses.json
+          cp packages/frontend/src/config/abi.json sync-website/src/config/abi.json
+          cp packages/frontend/src/config/deployedAddresses.json sync-admin/public/deployedAddresses.json
+          cp packages/frontend/src/config/abi.json sync-admin/public/abi.json
+          for repo_dir in sync-website sync-admin; do
+            git -C "$repo_dir" config user.name "github-actions[bot]"
+            git -C "$repo_dir" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git -C "$repo_dir" add .
+            if ! git -C "$repo_dir" diff --cached --quiet; then
+              git -C "$repo_dir" commit -m "chore(deploy): sync BSC deployment manifest [skip ci]"
+              git -C "$repo_dir" push origin HEAD:main
+            fi
+          done
+      - name: Skip remote sync when token is not configured
+        if: ${{ secrets.NANOSWAP_REPO_SYNC_TOKEN == '' }}
+        run: echo "NANOSWAP_REPO_SYNC_TOKEN is unset; remote repository pushes skipped. Complete deployment bundle remains available as workflow artifact."
       - name: Commit generated deployment addresses
         run: |
           git config user.name "github-actions[bot]"
