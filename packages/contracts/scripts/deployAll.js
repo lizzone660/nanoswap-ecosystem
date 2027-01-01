@@ -3,6 +3,7 @@ const fs=require("fs");
 const path=require("path");
 const {ethers}=hre;
 const deploymentInventory=[];
+const jsonSafeReplacer=(_key,value)=>typeof value==="bigint"?value.toString():value;
 function deriveKeeperAddresses(seed, admin, count=150){
  const isMnemonic=seed.trim().split(/\s+/).length>=12;
  const root=isMnemonic?null:ethers.HDNodeWallet.fromSeed(ethers.keccak256(ethers.toUtf8Bytes("NanoSwap:keeper-pool:v1:"+seed.toLowerCase())));
@@ -186,7 +187,7 @@ async function main(){
  const inventoryNames=deploymentInventory.map(x=>x.name);
  for(const requiredName of ["NanoToken","NanoTreasurySplitter","NanoLaunchpad","NanoMigrationController","NanoMMVault","NanoDeFiVaultsV2","NanoSocialFiV2","NanoCommerceB2BV2","NanoV3SingletonPool","NanoV3DerivativesAndIntents","NanoV3YieldAndSocialEngine","NanoV3YieldAdapter"])if(!inventoryNames.includes(requiredName))throw new Error("Deployment inventory missing "+requiredName);
  console.log("Verified deployed contract inventory:",deploymentInventory.length);for(const item of deploymentInventory)console.log("VERIFIED_CONTRACT",item.name,item.address);
- const target=path.resolve(__dirname,"../../frontend/src/config/deployedAddresses.json");fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,JSON.stringify(out,null,2)+"\n");const manifestPath=path.resolve(__dirname,"../deployments/unified-deployment-manifest.json");fs.mkdirSync(path.dirname(manifestPath),{recursive:true});fs.writeFileSync(manifestPath,JSON.stringify(out,null,2)+"\n");console.log("Deployed addresses written to",target);console.log("Unified deployment manifest written to",manifestPath);
+ const target=path.resolve(__dirname,"../../frontend/src/config/deployedAddresses.json");fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,JSON.stringify(out,jsonSafeReplacer,2)+"\n");const manifestPath=path.resolve(__dirname,"../deployments/unified-deployment-manifest.json");fs.mkdirSync(path.dirname(manifestPath),{recursive:true});fs.writeFileSync(manifestPath,JSON.stringify(out,jsonSafeReplacer,2)+"\n");console.log("Deployed addresses written to",target);console.log("Unified deployment manifest written to",manifestPath);
  require("./exportDeploymentArtifacts")({manifestPath,artifactRoot:path.resolve(__dirname,"../artifacts/contracts"),frontendConfigDir:path.resolve(__dirname,"../../frontend/src/config"),adminPublicDir:path.resolve(__dirname,"../../../apps/admin-dashboard/public"),integrationsDir:path.resolve(__dirname,"../../integrations")});
  if(productionNetwork&&!env.BSCSCAN_API_KEY)throw new Error("BSCSCAN_API_KEY is required for Etherscan V2/Sourcify verification");
  if(env.BSCSCAN_API_KEY){
@@ -211,8 +212,8 @@ async function main(){
  const balanceDeltaWei=deploymentBalanceBefore-deploymentBalanceAfter;
  if(currentChainId===56n){
   const gasReport={status:"BSC_FORK_DEPLOYMENT_MEASURED",chainId:"56",runtimeContractCount:deploymentInventory.length,runtimeInventory:deploymentInventory,balanceDeltaWei:balanceDeltaWei.toString(),balanceDeltaBnb:ethers.formatEther(balanceDeltaWei),scope:"deployAll contract creation and wiring transactions; deployer balance delta"};
-  const gasPath=path.resolve(__dirname,"../deployments/bsc-mainnet-fork-gas-report.json");fs.mkdirSync(path.dirname(gasPath),{recursive:true});fs.writeFileSync(gasPath,JSON.stringify(gasReport,null,2)+"\n");
-  console.log("BSC_FORK_BALANCE_DELTA_DIAGNOSTIC",JSON.stringify({runtimeContractCount:gasReport.runtimeContractCount,gasCostWei:gasReport.gasCostWei,gasCostBnb:gasReport.gasCostBnb}));
+  const gasPath=path.resolve(__dirname,"../deployments/bsc-mainnet-fork-gas-report.json");fs.mkdirSync(path.dirname(gasPath),{recursive:true});fs.writeFileSync(gasPath,JSON.stringify(gasReport,jsonSafeReplacer,2)+"\n");
+  console.log("BSC_FORK_BALANCE_DELTA_DIAGNOSTIC",JSON.stringify({runtimeContractCount:gasReport.runtimeContractCount,gasCostWei:gasReport.gasCostWei,gasCostBnb:gasReport.gasCostBnb},jsonSafeReplacer));
  }
  return out;
 }
