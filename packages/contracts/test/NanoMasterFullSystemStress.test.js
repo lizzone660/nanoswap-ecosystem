@@ -136,7 +136,6 @@ describe("NanoMasterFullSystemStress — 20 users / 20 bot actors / 200 launches
     const assetAddress = await asset.getAddress();
     const pairAddresses = await Promise.all(factories.map(factory => factory.getPair(wbnbAddress, assetAddress)));
     const pairContracts = await Promise.all(pairAddresses.map(address => ethers.getContractAt("NanoDexPair", address)));
-    const pairToken0 = await Promise.all(pairContracts.map(pair => pair.token0()));
     let botTransactions = 0;
     let observedSwapEvents = 0;
     let observedWbnbBuyVolume = 0n;
@@ -149,11 +148,12 @@ describe("NanoMasterFullSystemStress — 20 users / 20 bot actors / 200 launches
       expect(swapEvent, "each bot transaction must emit a pair Swap event").not.eq(undefined);
       observedSwapEvents++;
       const args = swapEvent.args;
-      const wbnbIsToken0 = pairToken0[pairIndex].toLowerCase() === wbnbAddress.toLowerCase();
-      const wbnbIn = BigInt((wbnbIsToken0 ? args.amount0In : args.amount1In) ?? 0n);
-      const wbnbOut = BigInt((wbnbIsToken0 ? args.amount0Out : args.amount1Out) ?? 0n);
-      if (isBuy) observedWbnbBuyVolume += wbnbIn;
-      else observedWbnbSellVolume += wbnbOut;
+      const inputAddress = args.input.toLowerCase();
+      expect(inputAddress).eq(isBuy ? wbnbAddress.toLowerCase() : assetAddress.toLowerCase());
+      const amountIn = BigInt(args.amountIn);
+      const amountOut = BigInt(args.amountOut);
+      if (isBuy) observedWbnbBuyVolume += amountIn;
+      else observedWbnbSellVolume += amountOut;
       botTransactions++;
     }
     for (let i = 0; i < bots.length; i++) {
