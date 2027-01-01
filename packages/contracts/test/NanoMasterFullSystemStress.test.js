@@ -150,8 +150,8 @@ describe("NanoMasterFullSystemStress — 20 users / 20 bot actors / 200 launches
       observedSwapEvents++;
       const args = swapEvent.args;
       const wbnbIsToken0 = pairToken0[pairIndex].toLowerCase() === wbnbAddress.toLowerCase();
-      const wbnbIn = wbnbIsToken0 ? args.amount0In : args.amount1In;
-      const wbnbOut = wbnbIsToken0 ? args.amount0Out : args.amount1Out;
+      const wbnbIn = BigInt((wbnbIsToken0 ? args.amount0In : args.amount1In) ?? 0n);
+      const wbnbOut = BigInt((wbnbIsToken0 ? args.amount0Out : args.amount1Out) ?? 0n);
       if (isBuy) observedWbnbBuyVolume += wbnbIn;
       else observedWbnbSellVolume += wbnbOut;
       botTransactions++;
