@@ -77,7 +77,7 @@ jobs:
           cd packages/bots
           deadline=$((SECONDS + 540))
           while [ "$SECONDS" -lt "$deadline" ]; do
-            args=(--loop --gas-usd "${AVAILABLE_GAS_USD}")
+            args=(--gas-usd "${AVAILABLE_GAS_USD}")
             if [ "${KEEPERS_EXECUTE_LIVE}" = "true" ]; then
               args+=(--execute)
             fi
