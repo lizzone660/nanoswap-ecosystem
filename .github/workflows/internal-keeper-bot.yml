@@ -23,52 +23,54 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
-      - name: Check keeper configuration
+      - name: Check keeper mnemonic configuration
         id: config
         env:
           MASTER_KEEPER_MNEMONIC: ${{ secrets.MASTER_KEEPER_MNEMONIC }}
-          BSC_RPC_URL: ${{ secrets.BSC_MAINNET_RPC_URL }}
-          NANO_TOKEN_ADDRESS: ${{ secrets.NANO_TOKEN_ADDRESS }}
-          NANO_MM_VAULT_ADDRESS: ${{ secrets.NANO_MM_VAULT_ADDRESS }}
         shell: bash
         run: |
           if [ -z "${MASTER_KEEPER_MNEMONIC:-}" ]; then
             echo "enabled=false" >> "$GITHUB_OUTPUT"
             echo "::notice::MASTER_KEEPER_MNEMONIC is not configured. Keeper run skipped cleanly."
-            exit 0
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
           fi
-          missing=()
-          for key in BSC_RPC_URL NANO_TOKEN_ADDRESS NANO_MM_VAULT_ADDRESS; do
-            if [ -z "${!key:-}" ]; then missing+=("$key"); fi
-          done
-          if [ "${#missing[@]}" -gt 0 ]; then
-            echo "::notice::Keeper mnemonic exists, but required runtime configuration is incomplete: ${missing[*]}. Run skipped."
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "enabled=true" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         if: steps.config.outputs.enabled == 'true'
-      - uses: actions/setup-python@v5
+      - name: Load deployed contract addresses
+        id: manifest
         if: steps.config.outputs.enabled == 'true'
+        env:
+          BSC_RPC_URL: ${{ secrets.BSC_MAINNET_RPC_URL || 'https://bsc-dataseed.binance.org/' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          file=packages/contracts/deployments/unified-deployment-manifest.json
+          if [ ! -s "$file" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No deployed manifest exists yet; keeper run skipped until a successful deployment commits it."
+            exit 0
+          fi
+          echo "BSC_RPC_URL=$BSC_RPC_URL" >> "$GITHUB_ENV"
+          echo "NANO_TOKEN_ADDRESS=$(jq -r .nano "$file")" >> "$GITHUB_ENV"
+          echo "NANO_MM_VAULT_ADDRESS=$(jq -r .ecosystem.mmVault "$file")" >> "$GITHUB_ENV"
+          echo "NANO_WBNB_ADDRESS=$(jq -r .external.wbnb "$file")" >> "$GITHUB_ENV"
+          echo "NANO_MIGRATION_CONTROLLER_ADDRESS=$(jq -r .migrationController "$file")" >> "$GITHUB_ENV"
+          echo "NANO_NANOSWAP_ROUTER=$(jq -r .routers.nano "$file")" >> "$GITHUB_ENV"
+          echo "NANO_PANCAKE_ROUTER=$(jq -r .routers.pancakeswap "$file")" >> "$GITHUB_ENV"
+          echo "NANO_BISWAP_ROUTER=$(jq -r .routers.biswap "$file")" >> "$GITHUB_ENV"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@v5
+        if: steps.manifest.outputs.ready == 'true'
         with:
           python-version: "3.11"
       - name: Install bot dependencies
-        if: steps.config.outputs.enabled == 'true'
+        if: steps.manifest.outputs.ready == 'true'
         run: pip install -r packages/bots/requirements.txt
       - name: Run bounded self-healing keeper supervisor
-        if: steps.config.outputs.enabled == 'true'
+        if: steps.manifest.outputs.ready == 'true'
         env:
           MASTER_KEEPER_MNEMONIC: ${{ secrets.MASTER_KEEPER_MNEMONIC }}
-          BSC_RPC_URL: ${{ secrets.BSC_MAINNET_RPC_URL }}
-          NANO_TOKEN_ADDRESS: ${{ secrets.NANO_TOKEN_ADDRESS }}
-          NANO_MM_VAULT_ADDRESS: ${{ secrets.NANO_MM_VAULT_ADDRESS }}
-          NANO_WBNB_ADDRESS: ${{ secrets.NANO_WBNB_ADDRESS }}
-          NANO_MIGRATION_CONTROLLER_ADDRESS: ${{ secrets.NANO_MIGRATION_CONTROLLER_ADDRESS }}
-          NANO_NANOSWAP_ROUTER: ${{ secrets.NANO_NANOSWAP_ROUTER }}
-          NANO_PANCAKE_ROUTER: ${{ secrets.NANO_PANCAKE_ROUTER }}
-          NANO_BISWAP_ROUTER: ${{ secrets.NANO_BISWAP_ROUTER }}
-          NANO_MM_VAULT_DEPLOY_BLOCK: ${{ vars.NANO_MM_VAULT_DEPLOY_BLOCK }}
           AVAILABLE_GAS_USD: ${{ vars.AVAILABLE_GAS_USD || '0.30' }}
           KEEPERS_EXECUTE_LIVE: ${{ vars.KEEPERS_EXECUTE_LIVE || 'false' }}
         shell: bash
