@@ -53,7 +53,7 @@ describe("NanoMasterFullSystemStress — 20 users / 20 bot actors / 200 launches
         const tx = await launchpad.connect(users[i]).createTokenWithDexSelection(
           `Master Stress ${index}`,
           `MST${index}`,
-          E("1000000"),
+          E("1000000000"),
           0,
           0,
           0,
@@ -88,7 +88,7 @@ describe("NanoMasterFullSystemStress — 20 users / 20 bot actors / 200 launches
         launchpad.connect(users[0]).createTokenWithDexSelection(
           `Missing NanoSwap ${invalidMask}`,
           `BAD${invalidMask}`,
-          E("1000000"),
+          E("1000000000"),
           0,
           0,
           0,
@@ -132,31 +132,49 @@ describe("NanoMasterFullSystemStress — 20 users / 20 bot actors / 200 launches
 
     for (const bot of bots) await wbnb.transfer(bot.address, E("0.01"));
     const deadline = BigInt((await ethers.provider.getBlock("latest")).timestamp + 3600);
+    const wbnbAddress = await wbnb.getAddress();
+    const assetAddress = await asset.getAddress();
+    const pairAddresses = await Promise.all(factories.map(factory => factory.getPair(wbnbAddress, assetAddress)));
+    const pairContracts = await Promise.all(pairAddresses.map(address => ethers.getContractAt("NanoDexPair", address)));
+    const pairToken0 = await Promise.all(pairContracts.map(pair => pair.token0()));
     let botTransactions = 0;
-    let wbnbBuyVolume = 0n;
+    let observedSwapEvents = 0;
+    let observedWbnbBuyVolume = 0n;
+    let observedWbnbSellVolume = 0n;
+    async function recordOnChainSwap(txResponse, pairIndex, isBuy) {
+      const receipt = await txResponse.wait();
+      const pair = pairContracts[pairIndex];
+      const swapEvent = receipt.logs.map(log => { try { return pair.interface.parseLog(log); } catch { return null; } }).find(event => event && event.name === "Swap");
+      expect(swapEvent, "each bot transaction must emit a pair Swap event").not.eq(undefined);
+      observedSwapEvents++;
+      const args = swapEvent.args;
+      const wbnbIsToken0 = pairToken0[pairIndex].toLowerCase() === wbnbAddress.toLowerCase();
+      const wbnbIn = wbnbIsToken0 ? args.amount0In : args.amount1In;
+      const wbnbOut = wbnbIsToken0 ? args.amount0Out : args.amount1Out;
+      if (isBuy) observedWbnbBuyVolume += wbnbIn;
+      else observedWbnbSellVolume += wbnbOut;
+      botTransactions++;
+    }
     for (let i = 0; i < bots.length; i++) {
       const bot = bots[i];
       const buyAmount = E("0.001");
       await wbnb.connect(bot).approve(await routers[0].getAddress(), buyAmount);
-      await routers[0].connect(bot).swapExactTokensForTokens(buyAmount, 0, [await wbnb.getAddress(), await asset.getAddress()], bot.address, deadline);
-      botTransactions++;
-      wbnbBuyVolume += buyAmount;
+      await recordOnChainSwap(routers[0].connect(bot).swapExactTokensForTokens(buyAmount, 0, [wbnbAddress, assetAddress], bot.address, deadline), 0, true);
       const acquired = await asset.balanceOf(bot.address);
       const firstSell = acquired / 2n;
       await asset.connect(bot).approve(await routers[1].getAddress(), firstSell);
-      await routers[1].connect(bot).swapExactTokensForTokens(firstSell, 0, [await asset.getAddress(), await wbnb.getAddress()], bot.address, deadline);
-      botTransactions++;
+      await recordOnChainSwap(routers[1].connect(bot).swapExactTokensForTokens(firstSell, 0, [assetAddress, wbnbAddress], bot.address, deadline), 1, false);
       const secondBuy = E("0.001");
       await wbnb.connect(bot).approve(await routers[2].getAddress(), secondBuy);
-      await routers[2].connect(bot).swapExactTokensForTokens(secondBuy, 0, [await wbnb.getAddress(), await asset.getAddress()], bot.address, deadline);
-      botTransactions++;
+      await recordOnChainSwap(routers[2].connect(bot).swapExactTokensForTokens(secondBuy, 0, [wbnbAddress, assetAddress], bot.address, deadline), 2, true);
       const remaining = await asset.balanceOf(bot.address);
       await asset.connect(bot).approve(await routers[0].getAddress(), remaining);
-      await routers[0].connect(bot).swapExactTokensForTokens(remaining, 0, [await asset.getAddress(), await wbnb.getAddress()], bot.address, deadline);
-      botTransactions++;
+      await recordOnChainSwap(routers[0].connect(bot).swapExactTokensForTokens(remaining, 0, [assetAddress, wbnbAddress], bot.address, deadline), 0, false);
     }
     expect(botTransactions).eq(80);
-    expect(wbnbBuyVolume).eq(E("0.04"));
+    expect(observedSwapEvents).eq(80);
+    expect(observedWbnbBuyVolume).eq(E("0.04"));
+    expect(observedWbnbSellVolume).gt(0n);
     expect(await factories[0].allPairsLength()).eq(1n);
     expect(await factories[1].allPairsLength()).eq(1n);
     expect(await factories[2].allPairsLength()).eq(1n);
@@ -183,8 +201,57 @@ describe("NanoMasterFullSystemStress — 20 users / 20 bot actors / 200 launches
     expect(afterA.tokenReserve).lt(E("1000"));
     expect(afterB.wbnbReserve).eq(beforeB.wbnbReserve);
     expect(afterB.tokenReserve).eq(beforeB.tokenReserve);
-    console.log("[NanoMasterFullSystemStress] v1Bots=20 crossDexTrades=80 wbnbBuyVolume=" + ethers.formatEther(wbnbBuyVolume));
+    console.log("[NanoMasterFullSystemStress] v1Bots=20 swaps=" + observedSwapEvents + " wbnbBuyVolume=" + ethers.formatEther(observedWbnbBuyVolume) + " wbnbSellVolume=" + ethers.formatEther(observedWbnbSellVolume));
     console.log("[NanoMasterFullSystemStress] v3Pools=2 isolatedReserveCheck=PASS");
+  });
+
+  it("graduates paid launches through 1, 2 and 3 DEX paths and verifies exact burn accounting", async function () {
+    const [admin] = await ethers.getSigners();
+    const feed = await deploy("MockPriceFeed", 8, 200_000_000_000n);
+    const sink = await deploy("MockFeeSink");
+    const wbnb = await deploy("MockWBNB");
+    const factories = [];
+    const adapters = [];
+    for (let i = 0; i < 3; i++) {
+      const factory = await deploy("NanoDexFactory", await sink.getAddress());
+      const router = await deploy("NanoDexRouter", await factory.getAddress(), await wbnb.getAddress());
+      const adapter = await deploy("TriDexRouterAdapter", await router.getAddress(), admin.address, await wbnb.getAddress(), await sink.getAddress(), true);
+      factories.push(factory);
+      adapters.push(await adapter.getAddress());
+    }
+    const launchpad = await deploy("MockNanoLaunchpad", await sink.getAddress(), await feed.getAddress(), adapters);
+    const tokenDeployer = await deploy("NanoCurveTokenDeployer");
+    await launchpad.setTokenDeployer(await tokenDeployer.getAddress());
+    await launchpad.setPromoLaunchesUsedForTest(500n);
+
+    for (const mask of [1, 3, 7]) {
+      const tx = await launchpad.createTokenWithDexSelection("Graduation Mask " + mask, "GM" + mask, E("1000000000"), 0, 0, 0, mask, { value: E("24.2") });
+      const receipt = await tx.wait();
+      const event = receipt.logs.map(log => { try { return launchpad.interface.parseLog(log); } catch { return null; } }).find(log => log && log.name === "CurveCreated");
+      expect(event.args.promo).eq(false);
+      const curve = await ethers.getContractAt("NanoBondingCurve", event.args.curve);
+      const token = await ethers.getContractAt("NanoCurveToken", event.args.token);
+      expect(await curve.selectedDexMask()).eq(BigInt(mask));
+      expect(await curve.graduated()).eq(true);
+      const expectedDexCount = mask === 1 ? 1n : mask === 3 ? 2n : 3n;
+      expect(await token.activeDexPairCount()).eq(expectedDexCount);
+      for (let dex = 0; dex < 3; dex++) {
+        const pairAddress = await factories[dex].getPair(await token.getAddress(), await wbnb.getAddress());
+        if ((mask & (1 << dex)) !== 0) {
+          expect(pairAddress).not.eq(ethers.ZeroAddress);
+          expect(await token.isDexPair(pairAddress)).eq(true);
+        } else {
+          expect(pairAddress).eq(ethers.ZeroAddress);
+        }
+      }
+      const burnReserve = await ethers.getContractAt("NanoCurveBurnReserve", await curve.burnReserve());
+      expect(await burnReserve.fundedTokens()).eq(E("10000000"));
+      expect(await burnReserve.burnedTokens()).eq(E("10000000"));
+      expect(await burnReserve.lastMilestone()).eq(2400n);
+      expect(await curve.reserveWei()).eq(0n);
+      expect(await token.totalSupply()).eq(E("990000000"));
+      console.log("[NanoMasterFullSystemStress] graduation mask=" + mask + " dexPairs=" + expectedDexCount.toString() + " burn=" + ethers.formatEther(await burnReserve.burnedTokens()));
+    }
   });
 
   it("keeps canonical $NANO's initial/minimum buy at zero", async function () {

@@ -290,9 +290,17 @@ it("caps swapback at 0.25% of pool reserve and rejects invalid pairs, over-impac
       await expect(launch.connect(alice).createToken("Invalid Deposit", "LOW", E("1000000000"), 0, 0, 0, { value: 1n })).revertedWith("PROMO_NO_INITIAL_BUY");
       await launch.connect(alice).createToken("Promo One", "P1", E("1000000000"), 0, 0, 0, { value: 0n });
       await launch.connect(alice).createToken("Promo Two", "P2", E("1000000000"), 0, 0, 0, { value: promoMinBuy });
-      await expect(launch.connect(alice).createToken("Promo Three", "P3", E("1000000"), 0, 0, 0, { value: promoMinBuy })).revertedWith("FREE_LIMIT");
-      expect(await launch.totalCreated()).eq(2n);
+      const thirdTx = await launch.connect(alice).createToken("Promo Three", "P3", E("1000000000"), 0, 0, 0, { value: minBuy });
+      const thirdReceipt = await thirdTx.wait();
+      const thirdEvent = thirdReceipt.logs.map(x => { try { return launch.interface.parseLog(x); } catch { return null; } }).find(x => x && x.name === "CurveCreated");
+      expect(thirdEvent.args.promo).eq(false);
+      const thirdCurve = await ethers.getContractAt("NanoBondingCurve", thirdEvent.args.curve);
+      expect(await thirdCurve.curveFeeBps()).eq(25n);
+      await expect(launch.connect(alice).createToken("Underpaid", "LOW", E("1000000000"), 0, 0, 0, { value: minBuy - 1n })).revertedWith("DEV_BUY");
+      expect(await launch.totalCreated()).eq(3n);
       expect(await launch.freeCreated(alice.address)).eq(2n);
+      expect(await launch.creatorPromoCount(alice.address)).eq(2n);
+      expect(await launch.promoLaunchesUsed()).eq(2n);
       await expect(launch.curveFeeBpsForIndex(0)).revertedWith("INDEX");
     });
 

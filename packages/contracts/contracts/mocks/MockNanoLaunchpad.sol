@@ -10,4 +10,8 @@ contract MockNanoLaunchpad is NanoLaunchpad {
     function setTotalCreatedForTest(uint256 value) external onlyOwner {
         totalCreated = value;
     }
+
+    function setPromoLaunchesUsedForTest(uint256 value) external onlyOwner {
+        promoLaunchesUsed = value;
+    }
 }
