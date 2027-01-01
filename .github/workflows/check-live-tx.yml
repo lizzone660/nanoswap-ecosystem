@@ -1,0 +1,31 @@
+name: NanoSwap BSC Mainnet Read-Only Transaction Diagnostic
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live-read-only-diagnostic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: packages/contracts
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: packages/contracts/pnpm-lock.yaml
+      - name: Install contract package dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Compile ABIs and artifacts
+        run: pnpm exec hardhat compile
+      - name: Query BSC Mainnet and estimate transactions (read-only)
+        run: node scripts/checkLiveTx.js
