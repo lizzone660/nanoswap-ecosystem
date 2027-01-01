@@ -2,7 +2,7 @@
 const { getAddress, Wallet, HDNodeWallet, keccak256, toUtf8Bytes } = require("ethers");
 
 function deriveKeeperAddresses(seed, admin, count = 150) {
-  const root = HDNodeWallet.fromSeed(keccak256(toUtf8Bytes("NanoSwap:keeper-pool:v1:" + seed.toLowerCase())));
+  const isMnemonic = seed.trim().split(/\\s+/).length >= 12;
   const excluded = new Set([admin.toLowerCase()]);
   const addresses = [];
   for (let index = 0; addresses.length < count; index++) {
@@ -26,13 +26,13 @@ async function main() {
   const deployer = new Wallet(env.DEPLOYER_PRIVATE_KEY).address;
   if (admin.toLowerCase() === deployer.toLowerCase()) throw new Error("ADMIN_PROFIT_WALLET must be separate from the deployer/keeper operations wallet");
   const configuredKeepers = (env.NANO_KEEPER_ADDRESSES || "").split(",").map(x => x.trim()).filter(Boolean).map(getAddress);
-  const keepers = configuredKeepers.length ? configuredKeepers : deriveKeeperAddresses(env.DEPLOYER_PRIVATE_KEY, admin, 150);
+  const keeperSeed = env.MASTER_KEEPER_MNEMONIC || env.DEPLOYER_PRIVATE_KEY;\n  const keepers = configuredKeepers.length ? configuredKeepers : deriveKeeperAddresses(keeperSeed, admin, 150);
   if (target === "bscMainnet" && keepers.length !== 150) throw new Error("BSC Mainnet requires exactly 150 keeper addresses");
   if (new Set(keepers.map(x => x.toLowerCase())).size !== keepers.length) throw new Error("Keeper address list contains duplicates");
   const primaryKeeper = env.NANO_KEEPER_ADDRESS ? getAddress(env.NANO_KEEPER_ADDRESS) : keepers[0] || deployer;
   if (keepers.length && !keepers.some(x => x.toLowerCase() === primaryKeeper.toLowerCase())) throw new Error("NANO_KEEPER_ADDRESS must be included in NANO_KEEPER_ADDRESSES");
   if (keepers.some(x => x.toLowerCase() === admin.toLowerCase())) throw new Error("ADMIN_PROFIT_WALLET must not be included in NANO_KEEPER_ADDRESSES");
-  const keeperSigner = env.NANO_KEEPER_SIGNER_ADDRESS ? getAddress(env.NANO_KEEPER_SIGNER_ADDRESS) : deployer;
+  const keeperSigner = env.NANO_KEEPER_SIGNER_ADDRESS ? getAddress(env.NANO_KEEPER_SIGNER_ADDRESS) : (env.MASTER_KEEPER_MNEMONIC ? HDNodeWallet.fromPhrase(env.MASTER_KEEPER_MNEMONIC, undefined, "m/44\\u0027/60\\u0027/0\\u0027/0/0").address : deployer);
   const keeperGasReserve = env.NANO_KEEPER_GAS_RESERVE_ADDRESS ? getAddress(env.NANO_KEEPER_GAS_RESERVE_ADDRESS) : deployer;
   if (keeperSigner.toLowerCase() === admin.toLowerCase()) throw new Error("NANO_KEEPER_SIGNER_ADDRESS must be separate from ADMIN_PROFIT_WALLET");
   if (keeperGasReserve.toLowerCase() === admin.toLowerCase()) throw new Error("NANO_KEEPER_GAS_RESERVE_ADDRESS must be separate from ADMIN_PROFIT_WALLET");
