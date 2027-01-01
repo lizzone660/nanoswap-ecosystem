@@ -57,9 +57,10 @@ describe("BSCMainnetFork — real BSC dependencies, deployment gas and end-to-en
     [deployer, trader] = await ethers.getSigners();
     process.env.NANO_ADMIN_PROFIT_WALLET = deployer.address;
     process.env.NANO_KEEPER_SIGNER_ADDRESS = deployer.address;
-    const keeperAddresses = [deployer.address, ...Array.from({ length: 149 }, () => ethers.Wallet.createRandom().address)];
+    const keeperAddresses = Array.from({ length: 150 }, () => ethers.Wallet.createRandom().address);
     process.env.NANO_KEEPER_ADDRESSES = keeperAddresses.join(",");
-    process.env.NANO_KEEPER_ADDRESS = deployer.address;
+    process.env.NANO_KEEPER_ADDRESS = keeperAddresses[0];
+    process.env.NANO_KEEPER_GAS_RESERVE_ADDRESS = trader.address;
   });
 
   it("deploys the production configuration, verifies all runtime code, and reports exact deployment + wiring gas in BNB", async function () {
