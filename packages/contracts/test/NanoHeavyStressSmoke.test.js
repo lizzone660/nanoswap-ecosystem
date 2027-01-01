@@ -7,6 +7,7 @@ const path = require("path");
 
 const E = ethers.parseEther;
 const DEAD = "0x000000000000000000000000000000000000dEaD";
+const jsonSafeReplacer = (_key, value) => typeof value === "bigint" ? value.toString() : value;
 
 describe("NanoHeavyStressSmoke — balanced 100B supply and tri-DEX economics", function () {
   let owner, treasury, alice, bob;
@@ -355,7 +356,7 @@ describe("NanoHeavyStressSmoke — balanced 100B supply and tri-DEX economics", 
       expect(ethers.isAddress(deployed.external.usdt)).eq(true);
       expect(ethers.isAddress(deployed.external.priceFeed)).eq(true);
     } catch (error) {
-      throw new Error(`deployAll local smoke failed: ${error.stdout?.toString() || ""}\n${error.stderr?.toString() || ""}\n${error.message}`);
+      throw new Error(`deployAll local smoke failed: ${JSON.stringify({ message: error.message, stdout: error.stdout?.toString() || "", stderr: error.stderr?.toString() || "" }, jsonSafeReplacer)}`);
     } finally {
       if (fs.existsSync(output)) fs.rmSync(output, { force: true });
     }
