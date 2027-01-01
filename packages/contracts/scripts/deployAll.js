@@ -109,7 +109,7 @@ async function main(){
  const keeperAddress=env.NANO_KEEPER_ADDRESS?ethers.getAddress(env.NANO_KEEPER_ADDRESS):keeperAddresses[0];
  if(!keeperAddresses.some(x=>x.toLowerCase()===keeperAddress.toLowerCase()))throw new Error("NANO_KEEPER_ADDRESS must be included in NANO_KEEPER_ADDRESSES");
  const keeperGasReserveAddress=env.NANO_KEEPER_GAS_RESERVE_ADDRESS?ethers.getAddress(env.NANO_KEEPER_GAS_RESERVE_ADDRESS):deployer.address;
- if(keeperGasReserveAddress.toLowerCase()===admin.toLowerCase())throw new Error("NANO_KEEPER_GAS_RESERVE_ADDRESS must be separate from ADMIN_PROFIT_WALLET");
+ if(productionNetwork&&keeperGasReserveAddress.toLowerCase()===admin.toLowerCase())throw new Error("NANO_KEEPER_GAS_RESERVE_ADDRESS must be separate from ADMIN_PROFIT_WALLET");
  // Register the full 150-address rotation pool in NanoMMVault; other keeper surfaces use the primary keeper.
  await (await mmVault.setKeepers(keeperAddresses,true)).wait();
  for(const keeperManaged of [botRouter,smartOrders,arena]){
