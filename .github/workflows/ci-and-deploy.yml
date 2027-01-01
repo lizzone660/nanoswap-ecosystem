@@ -128,7 +128,7 @@ jobs:
               continue
             fi
             if [ "$fork_status" -ne 0 ]; then
-              if grep -Eiq '(429|rate.?limit|too many requests|ETIMEDOUT|ECONNRESET|ECONNREFUSED|socket hang up|fetch failed|gateway timeout|upstream request timeout|HTTP 5[0-9][0-9])' /tmp/nanoswap-bsc-fork.log; then
+              if grep -Eiq '(429|rate.?limit|too many requests|ETIMEDOUT|ECONNRESET|ECONNREFUSED|socket hang up|fetch failed|gateway timeout|upstream request timeout|missing trie node|historical state .* not available|state is not available|pruned state|HTTP 5[0-9][0-9])' /tmp/nanoswap-bsc-fork.log; then
                 echo "BSC fork RPC rate-limit/transport failure; trying the next endpoint."
                 kill "$NODE_PID" 2>/dev/null || true
                 wait "$NODE_PID" 2>/dev/null || true
@@ -147,7 +147,7 @@ jobs:
             fi
             set -e
             if [ "$export_status" -ne 0 ] || [ "$integration_status" -ne 0 ]; then
-              if grep -Eiq '(429|rate.?limit|too many requests|ETIMEDOUT|ECONNRESET|ECONNREFUSED|socket hang up|fetch failed|gateway timeout|upstream request timeout|HTTP 5[0-9][0-9])' /tmp/nanoswap-bsc-export.log; then
+              if grep -Eiq '(429|rate.?limit|too many requests|ETIMEDOUT|ECONNRESET|ECONNREFUSED|socket hang up|fetch failed|gateway timeout|upstream request timeout|missing trie node|historical state .* not available|state is not available|pruned state|HTTP 5[0-9][0-9])' /tmp/nanoswap-bsc-export.log; then
                 echo "BSC fork RPC rate-limit/transport failure during manifest verification; trying the next endpoint."
                 kill "$NODE_PID" 2>/dev/null || true
                 wait "$NODE_PID" 2>/dev/null || true
