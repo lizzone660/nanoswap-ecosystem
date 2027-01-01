@@ -157,9 +157,6 @@ async function recoverMainnetDeployment(options={}){
  fs.rmSync(bundleRoot,{recursive:true,force:true});
  for(const dir of ["standard-json-inputs","constructor-args","contracts","provider-integration-registry"])fs.mkdirSync(path.join(bundleRoot,dir),{recursive:true});
  let result;
- for(const name of ["global-aggregator-registry.json","global-listing-registry.json",...fs.readdirSync(integrationsDir).filter(x=>x.endsWith(".template.json"))]){
-  fs.copyFileSync(path.join(integrationsDir,name),path.join(bundleRoot,"provider-integration-registry",name));
- }
  const standardInputs=new Map(),verification=[];
  for(const item of inventory){
   const artifact=all.find(x=>x.__path===path.resolve(root,item.artifact));
