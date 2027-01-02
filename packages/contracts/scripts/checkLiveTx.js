@@ -10,7 +10,6 @@ const VAULT = "0x0dB286BcD31bbf39F63D3A5acF9770A61d352A2F";
 const LAUNCHPAD = "0xCC541b50B5525e0f2399679CAEAA41B44aAaf4EB";
 const BUY_VALUE = 500_000_000_000_000n;
 const BUY_NET_FOR_QUOTE = 495_000_000_000_000n;
-const SLIPPAGE_BPS = 100n;
 const PROMO_NAME = "Nano New Year 2027";
 const PROMO_SYMBOL = "NY27";
 const PROMO_SUPPLY = ethers.parseEther("1000000000");
@@ -117,9 +116,7 @@ async function main() {
     }
   }
 
-  const quote = state.quoteBuy_495000000000000;
-  let buyMinOut = 0n;
-  if (typeof quote === "bigint" && quote > 0n) buyMinOut = quote * (10_000n - SLIPPAGE_BPS) / 10_000n;
+  const buyMinOut = 0n; // Match the exact buy(0) calldata from the failed MetaMask attempt.
   const buyData = controllerInterface.encodeFunctionData("buy", [buyMinOut]);
   const buyEstimate = await estimate(provider, {
     from: FROM, to: CONTROLLER, value: ethers.toBeHex(BUY_VALUE), data: buyData
@@ -141,7 +138,7 @@ async function main() {
     marketReserveVault: { address: VAULT },
     buySimulation: {
       target: CONTROLLER, valueWei: BUY_VALUE, quoteInputWei: BUY_NET_FOR_QUOTE,
-      slippageBps: SLIPPAGE_BPS, minNanoOut: buyMinOut, calldata: buyData,
+      minNanoOut: buyMinOut, calldata: buyData,
       estimateGas: buyEstimate, passed: buyEstimate.ok
     },
     promotionalLaunchSimulation: {
