@@ -1,5 +1,5 @@
 "use strict";
-const fs=require("node:fs"),path=require("node:path"),hre=require("hardhat");
+const fs=require("node:fs"),path=require("node:path"),hre=require("hardhat"),{spawnSync}=require("node:child_process");
 const {ethers}=hre;
 
 const DEPLOYER_ADDRESS=ethers.getAddress("0xC6F6eD4b7B489E1755551F628E02eE90d92C8a2C");
@@ -196,6 +196,20 @@ async function recoverMainnetDeployment(options={}){
  fs.writeFileSync(path.join(bundleRoot,"recovery-report.json"),JSON.stringify(report,safe,2)+"\n");
  fs.writeFileSync(path.join(bundleRoot,"README.txt"),"NanoSwap BSC Mainnet read-only recovery bundle\nChain ID: 56\nNo transactions were broadcast. No Etherscan API was called.\nSourcify v2 submissions are asynchronous; see verification-jobs.json for job IDs and outcomes.\nStandard JSON inputs and ABI-encoded constructor arguments are provided per contract.\n");
  console.log("MAINNET_RECOVERY_EXPORT_OK",JSON.stringify({manifestPath,bundleRoot,contracts:inventory.length,pairs:Object.keys(pairs).length,standardJsonInputs:standardInputs.size,result}));
+ // Best-effort live transaction diagnostics: never fail the recovery/export job.
+ try{
+  const diagnosticPath=path.join(__dirname,"checkLiveTx.js");
+  const diagnostic=spawnSync(process.execPath,[diagnosticPath],{
+   cwd:path.resolve(__dirname,".."),encoding:"utf8",timeout:120000,maxBuffer:10*1024*1024
+  });
+  if(diagnostic.stdout)process.stdout.write(diagnostic.stdout.endsWith("\n")?diagnostic.stdout:diagnostic.stdout+"\n");
+  if(diagnostic.stderr)process.stderr.write(diagnostic.stderr.endsWith("\n")?diagnostic.stderr:diagnostic.stderr+"\n");
+  if(diagnostic.error)console.warn("NANOSWAP_LIVE_TX_DIAGNOSTIC_NON_FATAL_ERROR",String(diagnostic.error.message||diagnostic.error));
+  else if(diagnostic.status!==0)console.warn("NANOSWAP_LIVE_TX_DIAGNOSTIC_NON_FATAL_EXIT",JSON.stringify({status:diagnostic.status,signal:diagnostic.signal}));
+  else console.log("NANOSWAP_LIVE_TX_DIAGNOSTIC_COMPLETED");
+ }catch(diagnosticError){
+  console.warn("NANOSWAP_LIVE_TX_DIAGNOSTIC_NON_FATAL_EXCEPTION",String(diagnosticError.message||diagnosticError));
+ }
  return manifest;
 }
 
